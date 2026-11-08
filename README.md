@@ -17,6 +17,7 @@ Despite the name (historical), this package covers more than OpenCode Go:
 | **Synthetic** | `SYNTHETIC_API_KEY`, `auth.json`, explicit apiKey | `GET https://api.synthetic.new/v2/quotas` |
 | **z.ai / GLM** | Region-specific environment key, `auth.json`, explicit apiKey | `GET {api.z.ai or open.bigmodel.cn}/api/monitor/usage/quota/limit` |
 | **Grok / SuperGrok** | `GROK_OAUTH_TOKEN`, `GROK_ACCESS_TOKEN`, `auth.json` (`grok`), or `~/.grok/auth.json` | Grok CLI billing proxy (`cli-chat-proxy.grok.com/v1/billing?format=credits`) |
+| **Mistral** | API key (`auth.json`, `MISTRAL_API_KEY`), or `quota-sessions.json` (`mistral.cookie`) | `GET https://api.mistral.ai/v1/billing/budget` |
 | **Cursor** | `quota-sessions.json`, env, CodexBar, Cursor app DB | `cursor.com/api/usage-summary` |
 | **CommandCode** | `quota-sessions.json`, env, CodexBar | `api.commandcode.ai/internal/billing/*` |
 | **Openference** | API key from caller, `OPENFERENCE_API_KEY`, or `auth.json` | `GET https://openference.com/api/user/me` |
@@ -79,7 +80,49 @@ await fetchCommandCodeUsage();
 const openference = await fetchOpenferenceUsage(process.env.OPENFERENCE_API_KEY);
 ```
 
-Auth resolution order: provider-specific explicit key → environment variable → `auth.json` credential. For Cursor and CommandCode cookies, the existing order is `quota-sessions.json` → env vars → legacy `auth.json` cookies → CodexBar manual cookies → (Cursor only) desktop app token.
+Auth resolution order: provider-specific explicit key → environment variable → `auth.json` credential. For Cursor and CommandCode cookies, the existing order is `quota-sessions.json` → env vars → legacy `auth.json` cookies → CodexBar manual cookies → (Cursor only) desktop app token. Mistral prefers its API key and falls back to `quota-sessions.json`.
+
+## Mistral
+
+Mistral reports the monthly allowances as percentages, not as an API spend report:
+
+```ts
+import { fetchMistralUsage } from "@juanbenjumea/pi-provider-usage-fetcher/mistral.ts";
+
+const snapshot = await fetchMistralUsage();
+// { provider: "Mistral", windows: [
+//     { label: "Month", usedPercent: 40, resetsAt, resetsIn, resetDescription: "\u20ac20.00 / \u20ac50.00 \u00b7 \u20ac30.00 left" },
+//     { label: "Vibe", usedPercent: 12.5, resetsAt, resetsIn, resetDescription: "..." },
+//   ], fetchedAt }
+```
+
+`Month` is the API allowance (`api_budget`) and `Vibe` is the Vibe Code allowance (`vibe_budget`). Each window carries the allowance's own reset date and a used / total / remaining description. When Mistral reports no allowance for the account the fetcher returns `windows: []` with `error: "allowance-not-exposed"`; it never invents a 0% window.
+
+### With an API key (preferred)
+
+The API key comes from `options.apiKey`, then `MISTRAL_API_KEY`, then the `mistral` entry in `auth.json`. It reads:
+
+- `GET https://api.mistral.ai/v1/billing/budget` — `api_budget` and `vibe_budget`, each with `usage_percentage`, `initial_budget`, `currency`, `reset_at`
+
+### With a browser session (fallback)
+
+If no API key is configured, or the key is rejected, the fetcher reads the same budgets out of the admin subscription page with the browser session. Configure it in the pi agent dir (`~/.pi/agent/quota-sessions.json`, or the file named by `PI_QUOTA_SESSIONS_FILE`):
+
+```json
+{
+  "mistral": {
+    "cookie": "<Cookie header copied from an authenticated admin.mistral.ai request>"
+  }
+}
+```
+
+Copy the whole `Cookie` request header from the browser devtools on `https://admin.mistral.ai/`, not a single cookie. The value is a credential: it is only ever sent as a request header, and is never logged or returned in a snapshot or error.
+
+- `GET https://admin.mistral.ai/subscription` — the page embeds `budget: { api_budget, vibe_budget }` in its React Server Component flight data
+
+`admin.mistral.ai` is behind Cloudflare, so the request presents a browser user agent to match the `cf_clearance` cookie; a challenge response is reported as an error rather than bypassed. An expired session is answered with a redirect to `auth.mistral.ai` and is reported as `HTTP 401`.
+
+Background and source links for both paths: [`docs/mistral-usage-research.md`](docs/mistral-usage-research.md).
 
 ## Consumers
 

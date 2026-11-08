@@ -56,7 +56,8 @@
     "./kimi.ts": "./dist/lib/kimi/kimi.js",
     "./synthetic.ts": "./dist/lib/synthetic/synthetic.js",
     "./zai.ts": "./dist/lib/zai/zai.js",
-    "./grok.ts": "./dist/lib/grok/grok.js"
+    "./grok.ts": "./dist/lib/grok/grok.js",
+    "./mistral.ts": "./dist/lib/mistral/mistral.js"
   },
   "files": [
     "dist/",

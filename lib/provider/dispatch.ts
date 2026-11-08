@@ -9,6 +9,7 @@ import { fetchKimiUsage } from "../kimi/kimi.ts";
 import { fetchSyntheticUsage } from "../synthetic/synthetic.ts";
 import { fetchZaiUsage } from "../zai/zai.ts";
 import { fetchGrokUsage } from "../grok/grok.ts";
+import { fetchMistralUsage } from "../mistral/mistral.ts";
 import { fetchCursorUsage } from "../cursor/cursor.ts";
 import { fetchCommandCodeUsage } from "../commandcode/commandcode.ts";
 import { fetchOpenferenceUsage } from "../openference/openference.ts";
@@ -40,6 +41,8 @@ export const PROVIDER_MAP: Record<string, string> = {
   grok: "grok",
   supergrok: "grok",
   "grok-cli": "grok",
+  mistral: "mistral",
+  "le-chat": "mistral",
   cursor: "cursor",
   commandcode: "commandcode",
   openference: "openference",
@@ -65,6 +68,7 @@ export const PROVIDER_FETCHERS: Record<string, ProviderFetcher> = {
   synthetic: fetchSyntheticUsage,
   zai: fetchZaiUsage,
   grok: fetchGrokUsage,
+  mistral: (options) => fetchMistralUsage(options),
   cursor: () => fetchCursorUsage(),
   commandcode: () => fetchCommandCodeUsage(),
   openference: (options) => fetchOpenferenceUsage(options?.apiKey, options),
