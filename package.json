@@ -1,6 +1,6 @@
 {
   "name": "@juanbenjumea/pi-provider-usage-fetcher",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Multi-provider usage fetchers for coding assistant subscriptions, including OpenCode Go, Claude, Codex, Grok, Cursor, Copilot, Gemini, Kimi, and more.",
   "type": "module",
   "license": "MIT",
