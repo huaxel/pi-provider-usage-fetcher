@@ -32,7 +32,21 @@ Grok reports **subscription credits**, not xAI API spend. Its quota adapter foll
 npm install @juanbenjumea/pi-provider-usage-fetcher
 ```
 
-Monorepo consumers: `"@juanbenjumea/pi-provider-usage-fetcher": "file:../opencode-go-usage"`.
+Monorepo consumers: `"@juanbenjumea/pi-provider-usage-fetcher": "file:../pi-provider-usage-fetcher"`.
+
+## Pace and header sources
+
+`paceOf(window, now)` compares a window's spend against even use and projects a
+run-out time when spending faster than the window refills. It needs
+`windowMinutes` and `resetsAt` on the window, which adapters fill where the
+provider reports a duration.
+
+`parseClaudeRateLimitHeaders(headers)` turns Anthropic's
+`anthropic-ratelimit-unified-*` response headers into windows, so a consumer that
+can see response headers (pi fires `after_provider_response`) gets Claude quota
+with no extra request. API-key accounts receive no unified headers and therefore
+no windows — an absence, never a 0% one. See [`docs/harvest.md`](docs/harvest.md)
+for the provenance of these adapters.
 
 ## Unified Dispatch
 
@@ -132,4 +146,8 @@ Background and source links for both paths: [`docs/mistral-usage-research.md`](d
 
 ## Package rename
 
-This package is published as `@juanbenjumea/pi-provider-usage-fetcher`. Existing consumers of the former `@juanbenjumea/opencode-go-usage` npm package must switch their dependency and imports when adopting this package; the old package identity remains separate.
+This package is published as `@juanbenjumea/pi-provider-usage-fetcher` and its repository is now `huaxel/pi-provider-usage-fetcher`. Existing consumers of the former `@juanbenjumea/opencode-go-usage` npm package must switch their dependency and imports when adopting this package; the old package identity remains separate. The former repository URL `github.com/huaxel/opencode-go-usage` redirects to the new one, so existing `git+` dependencies keep resolving.
+
+## CodexBar
+
+The fetcher reads CodexBar's manual cookies and config for providers whose subscriptions are web-only (`lib/auth/codexbar-config.ts`). It does not shell out to CodexBar: pi extensions import this package in-process, and spawning a helper per refresh would cost more than a typed fetch.

@@ -19,12 +19,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/huaxel/opencode-go-usage"
+    "url": "https://github.com/huaxel/pi-provider-usage-fetcher"
   },
   "bugs": {
-    "url": "https://github.com/huaxel/opencode-go-usage/issues"
+    "url": "https://github.com/huaxel/pi-provider-usage-fetcher/issues"
   },
-  "homepage": "https://github.com/huaxel/opencode-go-usage#readme",
+  "homepage": "https://github.com/huaxel/pi-provider-usage-fetcher#readme",
   "engines": {
     "node": ">=20.0.0"
   },
