@@ -1,0 +1,20 @@
+import type { QuotaWindowKind } from "./quota-types.ts";
+
+const HOUR_MINUTES = 60;
+const DAY_MINUTES = 24 * HOUR_MINUTES;
+
+/**
+ * The cadence implied by a window's nominal length.
+ *
+ * Deliberately coarse: it exists so consumers can group, order, and pace
+ * windows without re-parsing display labels, not to name the provider's plan
+ * semantics. Returns `undefined` when the length is unknown, which is an
+ * honest answer rather than a guess.
+ */
+export function kindForWindowMinutes(minutes: number | undefined): QuotaWindowKind | undefined {
+  if (minutes === undefined || !Number.isFinite(minutes) || minutes <= 0) return undefined;
+  if (minutes <= 6 * HOUR_MINUTES) return "session";
+  if (minutes <= 26 * HOUR_MINUTES) return "daily";
+  if (minutes <= 8 * DAY_MINUTES) return "weekly";
+  return "monthly";
+}

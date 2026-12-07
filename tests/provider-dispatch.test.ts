@@ -17,6 +17,7 @@ import {
   parseSyntheticUsage,
   parseZaiUsage,
   fetchOpencodeGoUsage,
+  parseCopilotUsage,
 } from "../index.ts";
 
 test("detectProvider maps aliases and canonical names", () => {
@@ -101,6 +102,59 @@ test("fetchCodexUsage parses rate limit windows", async () => {
   assert.equal(snapshot.windows[1]!.usedPercent, 25);
   assert.equal(snapshot.windows[2]!.label, "Month");
   assert.equal(snapshot.windows[2]!.usedPercent, 15);
+});
+
+test("fetchCodexUsage labels a weekly primary window by its duration, not its slot", async () => {
+  const mockFetch: typeof fetch = async () =>
+    Response.json({
+      rate_limit: {
+        primary_window: { used_percent: 42, limit_window_seconds: 604800, reset_after_seconds: 0 },
+        secondary_window: null,
+      },
+    });
+
+  const snapshot = await fetchCodexUsage({ apiKey: "codex-token", fetchImpl: mockFetch });
+
+  assert.equal(snapshot.windows.length, 1);
+  assert.equal(snapshot.windows[0]!.label, "Week");
+  assert.equal(snapshot.windows[0]!.usedPercent, 42);
+  assert.equal(snapshot.windows[0]!.resetsIn, "now");
+  assert.equal(snapshot.windows[0]!.windowMinutes, 7 * 24 * 60);
+  assert.equal(snapshot.windows[0]!.kind, "weekly");
+});
+
+test("fetchCodexUsage uses reported durations for every window", async () => {
+  const mockFetch: typeof fetch = async () =>
+    Response.json({
+      rate_limit: {
+        primary_window: { used_percent: 60, limit_window_seconds: 18000, reset_after_seconds: 3600 },
+        secondary_window: { used_percent: 25, limit_window_seconds: 2592000, reset_after_seconds: 86400 },
+      },
+    });
+
+  const snapshot = await fetchCodexUsage({ apiKey: "codex-token", fetchImpl: mockFetch });
+
+  assert.deepEqual(
+    snapshot.windows.map((w) => [w.label, w.usedPercent]),
+    [["5h", 60], ["Month", 25]],
+  );
+});
+
+test("fetchCodexUsage falls back to the positional label without a reported duration", async () => {
+  const mockFetch: typeof fetch = async () =>
+    Response.json({
+      rate_limit: {
+        primary_window: { used_percent: 10, reset_after_seconds: 600 },
+        secondary_window: { used_percent: 20, limit_window_seconds: 0, reset_after_seconds: 600 },
+      },
+    });
+
+  const snapshot = await fetchCodexUsage({ apiKey: "codex-token", fetchImpl: mockFetch });
+
+  assert.deepEqual(
+    snapshot.windows.map((w) => w.label),
+    ["5h", "Week"],
+  );
 });
 
 test("fetchClineUsage parses usages against plan thresholds", async () => {
@@ -373,4 +427,53 @@ test("fetchProviderUsage / fetchQuota dispatches by alias and canonical name", a
 
   const unknown = await fetchProviderUsage("not-a-provider");
   assert.equal(unknown, null);
+});
+
+test("parseCopilotUsage labels token-based billing as AI credits", () => {
+  const windows = parseCopilotUsage({
+    token_based_billing: true,
+    quota_reset_date_utc: new Date(Date.now() + 3600_000).toISOString(),
+    quota_snapshots: { premium_interactions: { entitlement: 200, remaining: 150 } },
+  });
+
+  assert.equal(windows.length, 1);
+  assert.equal(windows[0]!.label, "AI credits");
+  assert.equal(windows[0]!.kind, "credits");
+  assert.equal(windows[0]!.usedPercent, 25); // locally derived from entitlement
+  assert.ok(windows[0]!.resetsIn);
+});
+
+test("parseCopilotUsage drops a reported percentage that is out of range", () => {
+  // A present-but-invalid percentage is dropped, not silently replaced by a
+  // derived one: the provider's clamp wins when it is valid, and nothing wins
+  // when it is not.
+  const windows = parseCopilotUsage({
+    quota_snapshots: { premium_interactions: { entitlement: 200, remaining: 150, percent_remaining: 140 } },
+  });
+  assert.deepEqual(windows, []);
+});
+
+test("parseCopilotUsage keeps the clamped percentage when credits overshoot", () => {
+  // Token-based billing reports a negative remaining once usage passes the
+  // entitlement, next to a provider-clamped percentage (0% left).
+  const windows = parseCopilotUsage({
+    token_based_billing: true,
+    quota_snapshots: {
+      premium_interactions: { entitlement: 200, remaining: -12, credits_used: 212, percent_remaining: 0 },
+    },
+  });
+  assert.equal(windows[0]!.usedPercent, 100);
+});
+
+test("parseCopilotUsage reports no window for an unlimited plan", () => {
+  const windows = parseCopilotUsage({
+    quota_snapshots: { premium_interactions: { unlimited: true, percent_remaining: 0 } },
+  });
+  assert.deepEqual(windows, []);
+});
+
+test("parseCopilotUsage ignores a malformed payload", () => {
+  assert.deepEqual(parseCopilotUsage(null), []);
+  assert.deepEqual(parseCopilotUsage("nope"), []);
+  assert.deepEqual(parseCopilotUsage({}), []);
 });

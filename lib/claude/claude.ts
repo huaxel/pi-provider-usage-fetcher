@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { authCredential } from "../auth/auth.ts";
 import { formatResetTime, normalizePercent, safeError } from "../shared/format.ts";
 import { fetchJson } from "../shared/http.ts";
-import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
+import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow, QuotaWindowKind } from "../shared/quota-types.ts";
 
 export async function fetchClaudeUsage(options: QuotaFetchOptions = {}): Promise<QuotaSnapshot> {
   let token = options.apiKey || authCredential("anthropic");
@@ -41,21 +41,26 @@ export async function fetchClaudeUsage(options: QuotaFetchOptions = {}): Promise
       options.fetchImpl ?? fetch,
     );
     const windows: QuotaWindow[] = [];
-    const addWindow = (source: any, label: string) => {
+    const addWindow = (source: any, label: string, kind: QuotaWindowKind, windowMinutes: number) => {
       const utilization = Number(source?.utilization);
       if (!Number.isFinite(utilization)) return;
+      const resetAt = source?.resets_at ? new Date(source.resets_at) : undefined;
       windows.push({
         label,
         usedPercent: normalizePercent(utilization),
-        resetsIn: source.resets_at ? formatResetTime(new Date(source.resets_at)) : undefined,
+        kind,
+        windowMinutes,
+        ...(resetAt && Number.isFinite(resetAt.getTime())
+          ? { resetsIn: formatResetTime(resetAt), resetsAt: resetAt.toISOString() }
+          : {}),
       });
     };
 
-    addWindow(data.five_hour, "5h");
-    addWindow(data.seven_day, "Week");
+    addWindow(data.five_hour, "5h", "session", 5 * 60);
+    addWindow(data.seven_day, "Week", "weekly", 7 * 24 * 60);
     // Some subscription variants expose a monthly bucket; do not synthesize
     // one when the endpoint omits it.
-    addWindow(data.monthly ?? data.thirty_day ?? data.thirty_day_window, "Month");
+    addWindow(data.monthly ?? data.thirty_day ?? data.thirty_day_window, "Month", "monthly", 30 * 24 * 60);
 
     return { provider: "Claude", windows, fetchedAt: Date.now() };
   } catch (error) {

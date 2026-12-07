@@ -2,6 +2,7 @@ import { authCredential, resolveAuthValue } from "../auth/auth.ts";
 import { clampPercent, formatResetTime, safeError } from "../shared/format.ts";
 import { fetchJson } from "../shared/http.ts";
 import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
+import { kindForWindowMinutes } from "../shared/windows.ts";
 
 const BASE_URLS = {
   global: "https://api.z.ai",
@@ -31,7 +32,11 @@ export function parseZaiUsage(input: unknown): QuotaWindow[] {
     const resetAt = Number.isInteger(limit.nextResetTime) ? new Date(limit.nextResetTime!) : undefined;
     const resetsIn = resetAt && Number.isFinite(resetAt.getTime()) ? formatResetTime(resetAt) : undefined;
     const label = limit.type === "TIME_LIMIT" ? "MCP" : minutes === 300 ? "5h" : minutes === 10080 ? "Week" : minutes === 43200 ? "Month" : minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60}h` : minutes ? `${minutes}m` : "Quota";
-    return [{ window: { label, usedPercent: clampPercent(percent), ...(resetsIn ? { resetsIn } : {}) }, minutes }];
+    const window: QuotaWindow = { label, usedPercent: clampPercent(percent), ...(resetsIn ? { resetsIn } : {}) };
+    if (minutes) window.windowMinutes = minutes;
+    const kind = limit.type === "TIME_LIMIT" ? "other" : kindForWindowMinutes(minutes);
+    if (kind) window.kind = kind;
+    return [{ window, minutes }];
   });
   return parsed.sort((a, b) => a.minutes - b.minutes).map((entry) => entry.window);
 }
