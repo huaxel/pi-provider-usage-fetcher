@@ -48,6 +48,15 @@ with no extra request. API-key accounts receive no unified headers and therefore
 no windows — an absence, never a 0% one. See [`docs/harvest.md`](docs/harvest.md)
 for the provenance of these adapters.
 
+### Codex through the local CLI
+
+`fetchCodexUsageFromAppServer()` (or `fetchProviderUsage("codex", { codexSource: "app-server" })`)
+spawns `codex app-server --listen stdio://` and asks for `account/rateLimits/read`. That
+answer carries the same windows as the HTTP endpoint plus the credit balance and
+banked reset credits, and it authenticates with the CLI's own login instead of a
+token read out of `auth.json`. It is opt-in: it needs the CLI installed and costs
+a process spawn.
+
 ## Unified Dispatch
 
 ```ts

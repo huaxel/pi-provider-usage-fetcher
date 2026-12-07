@@ -1,6 +1,7 @@
 import type { QuotaFetchOptions, QuotaSnapshot } from "../shared/quota-types.ts";
 import { fetchClaudeUsage } from "../claude/claude.ts";
 import { fetchCodexUsage } from "../codex/codex.ts";
+import { fetchCodexUsageFromAppServer } from "../codex/app-server.ts";
 import { fetchClineUsage } from "../cline/cline.ts";
 import { fetchUmansUsage } from "../umans/umans.ts";
 import { fetchCopilotUsage } from "../copilot/copilot.ts";
@@ -85,6 +86,12 @@ export async function fetchProviderUsage(
   if (!fetcher) return null;
 
   try {
+    // The local CLI reports the same windows plus credits and banked resets,
+    // using its own login instead of a token scraped from auth.json. It is
+    // opt-in because it spawns a process and needs the CLI installed.
+    if (canonical === "codex" && options.codexSource === "app-server") {
+      return await fetchCodexUsageFromAppServer(options);
+    }
     return await fetcher(options);
   } catch (error) {
     return {

@@ -18,3 +18,18 @@ export function kindForWindowMinutes(minutes: number | undefined): QuotaWindowKi
   if (minutes <= 8 * DAY_MINUTES) return "weekly";
   return "monthly";
 }
+
+/**
+ * Display label for a window of a known length, used when the provider reports
+ * the duration but not a name. Providers move windows between plan tiers, so a
+ * label derived from the duration stays true where a positional one would not.
+ */
+export function labelForWindowMinutes(minutes: number | undefined, fallback = "Quota"): string {
+  if (minutes === undefined || !Number.isFinite(minutes) || minutes <= 0) return fallback;
+  if (minutes === 5 * HOUR_MINUTES) return "5h";
+  if (minutes === 7 * DAY_MINUTES) return "Week";
+  if (minutes === 30 * DAY_MINUTES) return "Month";
+  if (minutes % DAY_MINUTES === 0) return `${minutes / DAY_MINUTES}d`;
+  if (minutes % HOUR_MINUTES === 0) return `${minutes / HOUR_MINUTES}h`;
+  return `${minutes}m`;
+}

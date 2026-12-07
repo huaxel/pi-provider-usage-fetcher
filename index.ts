@@ -17,6 +17,7 @@ export * from "./lib/opencode-go/opencode-go.ts";
 export * from "./lib/claude/claude.ts";
 export * from "./lib/claude/rate-limit-headers.ts";
 export * from "./lib/codex/codex.ts";
+export * from "./lib/codex/app-server.ts";
 export * from "./lib/cline/cline.ts";
 export * from "./lib/umans/umans.ts";
 export * from "./lib/copilot/copilot.ts";

@@ -17,9 +17,28 @@ export interface QuotaWindow {
   slot?: string;
 }
 
+/** Credit balance a provider reports next to its usage windows. */
+export interface QuotaCredits {
+  /** Balance as the provider states it; a string keeps values like "0.00" intact. */
+  balance?: string;
+  unlimited?: boolean;
+  hasCredits?: boolean;
+}
+
+/** Banked resets that can be spent on demand, e.g. Codex "full reset" credits. */
+export interface QuotaResetCredits {
+  available: number;
+  /** When the soonest unused credit expires. */
+  nextExpiresAt?: string;
+}
+
 export interface QuotaSnapshot {
   provider: string;
   windows: QuotaWindow[];
+  credits?: QuotaCredits;
+  resetCredits?: QuotaResetCredits;
+  /** Plan name the provider reported, when it states one. */
+  plan?: string;
   error?: string;
   fetchedAt: number;
 }
@@ -34,6 +53,10 @@ export interface QuotaFetchOptions {
   /** Optional z.ai organization scope; both organization and project are required. */
   organization?: string;
   project?: string;
+  /** Where to read Codex usage from: its HTTP endpoint (default) or the local CLI. */
+  codexSource?: "http" | "app-server";
+  /** Codex CLI executable for `codexSource: "app-server"`; defaults to `codex` on PATH. */
+  codexBinary?: string;
 }
 
 export type CursorLabelStyle = "footer" | "agentq";
