@@ -10,8 +10,8 @@ normalized shape stays the seam every consumer depends on.
 | `@jack-yang/pi-quota` | Even-use pace model (`spare` / `on_track` / `fast`, run-out projection), itself a port of opencode-quota | `lib/shared/pace.ts` | Rendering, alerts, i18n, store, monitor loop, panel |
 | `@jack-yang/pi-quota` | Window cadence table as machine-readable metadata | `lib/shared/windows.ts`, `QuotaWindow.kind` / `windowMinutes` | Its fixed three-window vocabulary |
 | `@jack-yang/pi-quota` | Copilot billing-unit distinction (AI credits vs premium requests), over-limit negative remaining, "a present-but-invalid percentage is dropped, never replaced" | `lib/copilot/copilot.ts` | Its row/result rendering types |
-| `pi-usage` | Provider-selection-by-active-model, `/usage` command shape | roadmap (footer side) | Its own fetch/parse duplication |
-| `pi-quota` | Multi-account subscription switching, poller backoff | roadmap | Its renderer and switcher UI |
+| `pi-usage` | Provider-selection-by-active-model, `/usage` command shape | footer: active model first and `/usage` | Its own fetch/parse duplication |
+| `pi-quota` | Poller backoff | footer: session-local cooldowns | Its renderer and switcher UI |
 | `pi-codex-usage` | Codex `app-server` transport (`codex app-server --listen stdio://`, `account/rateLimits/read`) yielding credits and banked resets | `lib/codex/app-server.ts` | Its tool/prompt surface, 750-line extension shell |
 | CodexBar (steipete) | Per-provider auth routes and endpoint knowledge, `rateWindowLabels` / `dataConfidence` / `resetCredits` semantics | provider adapters, roadmap | Its 115-provider catalog, dashboard/serve surface, cost scans |
 | Anthropic unified headers (community-observed, undocumented) | `anthropic-ratelimit-unified-{5h,7d}-utilization|-reset` → windows | `lib/claude/rate-limit-headers.ts` | Polled `/api/oauth/usage` stays as the fallback source |
@@ -42,4 +42,6 @@ normalized shape stays the seam every consumer depends on.
    default.
 5. **Confidence** — `dataConfidence: "reported" | "estimated"` once an estimated
    source (local cost history) exists; do not add the field before then.
-6. **Footer side** — `/usage` command, pace line, run-out warning, header merge.
+6. **Footer side** — `/usage`, active-provider-first rendering, pace/run-out,
+   header merge, and polling backoff implemented. Multi-account subscription
+   switching is deferred.

@@ -140,6 +140,18 @@ test("fetchCodexUsage uses reported durations for every window", async () => {
   );
 });
 
+test("fetchCodexUsage preserves exact durations and absolute resets for pacing", async () => {
+  const snapshot = await fetchCodexUsage({
+    apiKey: "codex-token",
+    fetchImpl: async () => Response.json({ rate_limit: {
+      primary_window: { used_percent: 60, limit_window_seconds: 90, reset_at: 1700000000 },
+    } }),
+  });
+  assert.equal(snapshot.windows[0]?.label, "90s");
+  assert.equal(snapshot.windows[0]?.windowMinutes, 1.5);
+  assert.equal(snapshot.windows[0]?.resetsAt, "2023-11-14T22:13:20.000Z");
+});
+
 test("fetchCodexUsage falls back to the positional label without a reported duration", async () => {
   const mockFetch: typeof fetch = async () =>
     Response.json({

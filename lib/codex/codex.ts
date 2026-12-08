@@ -5,32 +5,7 @@ import { authCredential, loadAuthJson } from "../auth/auth.ts";
 import { clampPercent, formatResetSeconds, formatResetTime, safeError } from "../shared/format.ts";
 import { fetchJson } from "../shared/http.ts";
 import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
-import { kindForWindowMinutes } from "../shared/windows.ts";
-
-/**
- * Label a rate-limit window by the duration it covers rather than by its
- * position in the payload: which window sits in `primary_window` varies by
- * plan, so a weekly-only account would otherwise report "5h" over a 7-day
- * budget. `reset_after_seconds` cannot stand in for this — it is time left
- * until the window resets, not the window's length. Falls back to the
- * positional label when the payload omits the duration.
- */
-function windowLabel(seconds: unknown, fallback: string): string {
-  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return fallback;
-  if (seconds === 604800) return "Week";
-  if (seconds === 2592000) return "Month";
-  for (const [unit, suffix] of [[86400, "d"], [3600, "h"], [60, "m"]] as const) {
-    if (seconds % unit === 0) return `${seconds / unit}${suffix}`;
-  }
-  return `${seconds}s`;
-}
-
-/** Label and nominal length of a window, from the duration it reports. */
-function windowSpec(seconds: unknown, fallback: string): { label: string; windowMinutes?: number } {
-  const label = windowLabel(seconds, fallback);
-  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return { label };
-  return { label, windowMinutes: Math.round(seconds / 60) };
-}
+import { kindForWindowMinutes, labelForWindowMinutes } from "../shared/windows.ts";
 
 export async function fetchCodexUsage(options: QuotaFetchOptions = {}): Promise<QuotaSnapshot> {
   let token = options.apiKey || authCredential("openai-codex");
@@ -75,14 +50,19 @@ export async function fetchCodexUsage(options: QuotaFetchOptions = {}): Promise<
       const resetAt = typeof window.reset_at === "number" ? new Date(window.reset_at * 1000) : undefined;
       const usedPercent = Number(window.used_percent);
       if (!Number.isFinite(usedPercent)) continue;
-      const spec = windowSpec(window.limit_window_seconds, label);
-      const kind = kindForWindowMinutes(spec.windowMinutes);
+      // Time remaining is not the window duration. Do not round away seconds.
+      const seconds = window.limit_window_seconds;
+      const windowMinutes = typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+        ? seconds / 60 : undefined;
+      const kind = kindForWindowMinutes(windowMinutes);
+      const validReset = resetAt && Number.isFinite(resetAt.getTime()) ? resetAt : undefined;
       windows.push({
-        label: spec.label,
+        label: labelForWindowMinutes(windowMinutes, label),
         usedPercent: clampPercent(usedPercent),
-        ...(spec.windowMinutes !== undefined ? { windowMinutes: spec.windowMinutes } : {}),
+        ...(windowMinutes !== undefined ? { windowMinutes } : {}),
         ...(kind ? { kind } : {}),
-        resetsIn: resetAt ? formatResetTime(resetAt) : formatResetSeconds(Number(window.reset_after_seconds)),
+        ...(validReset ? { resetsAt: validReset.toISOString() } : {}),
+        resetsIn: validReset ? formatResetTime(validReset) : formatResetSeconds(Number(window.reset_after_seconds)),
       });
     }
 

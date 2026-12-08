@@ -31,5 +31,5 @@ export function labelForWindowMinutes(minutes: number | undefined, fallback = "Q
   if (minutes === 30 * DAY_MINUTES) return "Month";
   if (minutes % DAY_MINUTES === 0) return `${minutes / DAY_MINUTES}d`;
   if (minutes % HOUR_MINUTES === 0) return `${minutes / HOUR_MINUTES}h`;
-  return `${minutes}m`;
+  return Number.isInteger(minutes) ? `${minutes}m` : `${Number((minutes * 60).toPrecision(15))}s`;
 }
