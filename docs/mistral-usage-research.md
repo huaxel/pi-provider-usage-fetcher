@@ -91,10 +91,11 @@ an API key (404) and `/v1/admin/usage` returns 401.
 
 `lib/mistral/mistral.ts` now reads the allowance instead of guessing:
 
-1. API key path (preferred, JSON): `GET /v1/billing/budget`. Key resolution is `options.apiKey` → `MISTRAL_API_KEY` → the `mistral` entry in `auth.json`.
-2. Session fallback: `GET https://admin.mistral.ai/subscription`, parsing `budget` out of the flight data. Only used when there is no key, or the key is rejected.
-3. Windows: `Month` from `api_budget`, `Vibe` from `vibe_budget`, `usedPercent` from `usage_percentage` (clamped), `resetsAt`/`resetsIn` from `reset_at`, and a `used / total · remaining left` description.
-4. No allowance means no percentage: `windows: []` with `error: "allowance-not-exposed"`. The previous credit-balance ratio and the spend report are gone, because neither is an allowance. A 200 page that is not the subscription page at all (a Cloudflare challenge, an error page) has no flight data and reports `invalid-response` instead, so a challenge is never read as "this account has no allowance".
+1. API key path (preferred, JSON): `GET /v1/billing/budget`. Key resolution is `options.apiKey` → `MISTRAL_API_KEY` → the `mistral` entry in `auth.json` → Vibe's `$VIBE_HOME/.env` → the Vibe CLI OS keyring (macOS Keychain or Linux Secret Service via `secret-tool`, services `ai.mistral.vibe` / legacy `vibe`, username `MISTRAL_API_KEY`) when a configured key is missing or rejected. Vibe's own `vibe/utils/keyring.py` and `api_key_persistence.py` store its current key there (falling back to `$VIBE_HOME/.env` without a keyring), so an older `auth.json` key cannot turn the `vibe` row into a 401 while Vibe itself is signed in.
+2. Vibe OIDC session: reads `ai.mistral.vibe.oidc` / `cli-oidc:v1:tokens` from the OS keyring or `oidc_tokens.json` under `$VIBE_HOME`, requires the token bundle to match the `VIBE_CLI_OIDC_*` config, sends its ID token plus the `x-external-organization-id` / `x-external-workspace-id` headers, and discovers the workspace from `/v1/users/me/workspaces` when none is stored. An expired ID token is refreshed through Vibe's own `_resolve_id_token_with_generation()`, so Vibe owns refresh-token rotation and persistence.
+3. Session fallback: `GET https://admin.mistral.ai/subscription`, parsing `budget` out of the flight data. Only used when there is no key or OIDC session, or the key is rejected.
+4. Windows: `Month` from `api_budget`, `Vibe` from `vibe_budget`, `usedPercent` from `usage_percentage` (clamped), `resetsAt`/`resetsIn` from `reset_at`, and a `used / total · remaining left` description.
+5. No allowance means no percentage: `windows: []` with `error: "allowance-not-exposed"`. The previous credit-balance ratio and the spend report are gone, because neither is an allowance. A 200 page that is not the subscription page at all (a Cloudflare challenge, an error page) has no flight data and reports `invalid-response` instead, so a challenge is never read as "this account has no allowance".
 
 ## Open questions
 

@@ -44,6 +44,8 @@ export const PROVIDER_MAP: Record<string, string> = {
   "grok-cli": "grok",
   mistral: "mistral",
   "le-chat": "mistral",
+  vibe: "mistral",
+  "vibe-acp": "mistral",
   cursor: "cursor",
   commandcode: "commandcode",
   openference: "openference",

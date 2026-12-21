@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -11,6 +11,7 @@ import {
   fetchProviderUsage,
   parseMistralBudgetPage,
   parseMistralBudgets,
+  readVibeKeyringApiKey,
 } from "../index.ts";
 
 // Invented numbers, shaped like the observed payloads.
@@ -44,15 +45,36 @@ let tmpDir: string;
 let savedAgentDir: string | undefined;
 let savedSessionsFile: string | undefined;
 let savedApiKeyEnv: string | undefined;
+let savedVibeHome: string | undefined;
+const OIDC_ENV_KEYS = [
+  "VIBE_TOKEN_STORE",
+  "VIBE_CLI_OIDC_ENABLED",
+  "VIBE_CLI_OIDC_ISSUER",
+  "VIBE_CLI_OIDC_CLIENT_ID",
+  "VIBE_CLI_OIDC_AUDIENCE",
+  "VIBE_CLI_OIDC_ORGANIZATION_ID",
+  "VIBE_CLI_OIDC_WORKSPACE_ID",
+  "VIBE_PYTHON",
+  "VIBE_ACP_BIN",
+  "UV_TOOL_DIR",
+] as const;
+const savedOidcEnv: Record<string, string | undefined> = {};
 
 before(async () => {
   tmpDir = await mkdtemp(join(tmpdir(), "mistral-usage-test-"));
   savedAgentDir = process.env.PI_CODING_AGENT_DIR;
   savedSessionsFile = process.env.PI_QUOTA_SESSIONS_FILE;
   savedApiKeyEnv = process.env.MISTRAL_API_KEY;
+  savedVibeHome = process.env.VIBE_HOME;
   delete process.env.PI_QUOTA_SESSIONS_FILE;
   delete process.env.MISTRAL_API_KEY;
   process.env.PI_CODING_AGENT_DIR = tmpDir;
+  process.env.VIBE_HOME = join(tmpDir, "vibe-home");
+  for (const key of OIDC_ENV_KEYS) {
+    savedOidcEnv[key] = process.env[key];
+    delete process.env[key];
+  }
+  process.env.VIBE_TOKEN_STORE = "file";
 });
 
 after(async () => {
@@ -62,6 +84,13 @@ after(async () => {
   else process.env.PI_QUOTA_SESSIONS_FILE = savedSessionsFile;
   if (savedApiKeyEnv === undefined) delete process.env.MISTRAL_API_KEY;
   else process.env.MISTRAL_API_KEY = savedApiKeyEnv;
+  if (savedVibeHome === undefined) delete process.env.VIBE_HOME;
+  else process.env.VIBE_HOME = savedVibeHome;
+  for (const key of OIDC_ENV_KEYS) {
+    const value = savedOidcEnv[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   await rm(tmpDir, { recursive: true, force: true });
 });
 
@@ -71,6 +100,15 @@ async function writeSessions(contents: unknown): Promise<void> {
 
 async function clearSessions(): Promise<void> {
   await writeFile(join(tmpDir, "quota-sessions.json"), "{}", "utf-8");
+}
+
+const noVibeKeychain = async (): Promise<string | undefined> => undefined;
+
+/** The host keychain must never decide a test's outcome. */
+function fetchMistral(
+  options: Parameters<typeof fetchMistralUsage>[0] = {},
+): ReturnType<typeof fetchMistralUsage> {
+  return fetchMistralUsage({ vibeKeyringApiKey: noVibeKeychain, ...options });
 }
 
 function pageWithFlightText(text: string): string {
@@ -84,7 +122,7 @@ function subscriptionPage(budget: unknown): string {
 
 test("fetchMistralUsage reports no-auth without a key or a session cookie", async () => {
   await clearSessions();
-  const snapshot = await fetchMistralUsage();
+  const snapshot = await fetchMistral();
   assert.equal(snapshot.provider, "Mistral");
   assert.deepEqual(snapshot.windows, []);
   assert.equal(snapshot.error, "no-auth");
@@ -220,7 +258,7 @@ test("fetchMistralUsage reads the budget with the API key", async () => {
     return Response.json(budgetFixture);
   };
 
-  const snapshot = await fetchMistralUsage({ apiKey: SENTINEL_KEY, fetchImpl: mockFetch });
+  const snapshot = await fetchMistral({ apiKey: SENTINEL_KEY, fetchImpl: mockFetch });
   assert.equal(snapshot.error, undefined);
   assert.deepEqual(snapshot.windows.map((w) => w.label), ["Month", "Vibe"]);
 });
@@ -239,7 +277,7 @@ test("fetchMistralUsage falls back to the admin page when the key is rejected", 
     });
   };
 
-  const snapshot = await fetchMistralUsage({ apiKey: SENTINEL_KEY, fetchImpl: mockFetch });
+  const snapshot = await fetchMistral({ apiKey: SENTINEL_KEY, fetchImpl: mockFetch });
   assert.equal(snapshot.error, undefined);
   assert.deepEqual(snapshot.windows.map((w) => w.label), ["Month", "Vibe"]);
   assert.equal(seen.length, 2);
@@ -254,7 +292,7 @@ test("fetchMistralUsage uses the session cookie when no key is configured", asyn
     });
   };
 
-  const snapshot = await fetchMistralUsage({ fetchImpl: mockFetch });
+  const snapshot = await fetchMistral({ fetchImpl: mockFetch });
   assert.equal(snapshot.error, undefined);
   assert.equal(snapshot.windows[0]!.usedPercent, 40);
 });
@@ -262,7 +300,7 @@ test("fetchMistralUsage uses the session cookie when no key is configured", asyn
 test("fetchMistralUsage maps a rejected key and no cookie to an HTTP error", async () => {
   await clearSessions();
   const mockFetch: typeof fetch = async () => new Response(null, { status: 403 });
-  const snapshot = await fetchMistralUsage({ apiKey: SENTINEL_KEY, fetchImpl: mockFetch });
+  const snapshot = await fetchMistral({ apiKey: SENTINEL_KEY, fetchImpl: mockFetch });
   assert.deepEqual(snapshot.windows, []);
   assert.equal(snapshot.error, "HTTP 403");
 });
@@ -274,7 +312,7 @@ test("fetchMistralUsage treats a login redirect as an expired session", async ()
       status: 307,
       headers: { location: "https://auth.mistral.ai/self-service/login/browser" },
     });
-  const snapshot = await fetchMistralUsage({ fetchImpl: mockFetch });
+  const snapshot = await fetchMistral({ fetchImpl: mockFetch });
   assert.deepEqual(snapshot.windows, []);
   assert.equal(snapshot.error, "HTTP 401");
 });
@@ -285,7 +323,7 @@ test("fetchMistralUsage reports an invalid response for a challenge page", async
     new Response("<html><body>Just a moment...</body></html>", {
       headers: { "content-type": "text/html" },
     });
-  const snapshot = await fetchMistralUsage({ fetchImpl: mockFetch });
+  const snapshot = await fetchMistral({ fetchImpl: mockFetch });
   assert.deepEqual(snapshot.windows, []);
   assert.equal(snapshot.error, "invalid-response");
 });
@@ -293,7 +331,7 @@ test("fetchMistralUsage reports an invalid response for a challenge page", async
 test("fetchMistralUsage reports a missing allowance instead of a fake zero", async () => {
   await clearSessions();
   const mockFetch: typeof fetch = async () => Response.json({});
-  const snapshot = await fetchMistralUsage({ apiKey: SENTINEL_KEY, fetchImpl: mockFetch });
+  const snapshot = await fetchMistral({ apiKey: SENTINEL_KEY, fetchImpl: mockFetch });
   assert.deepEqual(snapshot.windows, []);
   assert.equal(snapshot.error, "allowance-not-exposed");
 });
@@ -307,7 +345,7 @@ test("fetchMistralUsage reports a timeout", async () => {
       );
     });
 
-  const snapshot = await fetchMistralUsage({
+  const snapshot = await fetchMistral({
     apiKey: SENTINEL_KEY,
     fetchImpl: hangingFetch,
     timeoutMs: 5,
@@ -320,17 +358,281 @@ test("credentials never appear in a snapshot", async () => {
   await writeSessions({ mistral: { cookie: SENTINEL_COOKIE } });
   const okFetch: typeof fetch = async () =>
     new Response(subscriptionPage(budgetFixture), { headers: { "content-type": "text/html" } });
-  const okSnapshot = await fetchMistralUsage({ apiKey: SENTINEL_KEY, fetchImpl: okFetch });
+  const okSnapshot = await fetchMistral({ apiKey: SENTINEL_KEY, fetchImpl: okFetch });
   assert.equal(JSON.stringify(okSnapshot).includes("sentinelvalue"), false);
   assert.equal(JSON.stringify(okSnapshot).includes(SENTINEL_KEY), false);
 
   const failingFetch: typeof fetch = async () => new Response(null, { status: 403 });
-  const failedSnapshot = await fetchMistralUsage({
+  const failedSnapshot = await fetchMistral({
     apiKey: SENTINEL_KEY,
     fetchImpl: failingFetch,
   });
   assert.equal(JSON.stringify(failedSnapshot).includes("sentinelvalue"), false);
   assert.equal(JSON.stringify(failedSnapshot).includes(SENTINEL_KEY), false);
+});
+
+
+test("fetchMistralUsage falls back to the Vibe keyring when the configured key is rejected", async () => {
+  await clearSessions();
+  const VIBE_KEY = "vibe-keychain-sentinel";
+  const sent: string[] = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    assert.equal(String(input), "https://api.mistral.ai/v1/billing/budget");
+    const auth = new Headers(init?.headers).get("authorization");
+    sent.push(auth ?? "");
+    if (auth !== `Bearer ${VIBE_KEY}`) return new Response(null, { status: 401 });
+    return Response.json(budgetFixture);
+  };
+
+  const snapshot = await fetchMistral({
+    apiKey: SENTINEL_KEY,
+    vibeKeyringApiKey: async () => VIBE_KEY,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(snapshot.error, undefined);
+  assert.deepEqual(snapshot.windows.map((w) => w.label), ["Month", "Vibe"]);
+  assert.deepEqual(sent, [`Bearer ${SENTINEL_KEY}`, `Bearer ${VIBE_KEY}`]);
+  assert.equal(JSON.stringify(snapshot).includes(VIBE_KEY), false);
+});
+
+test("fetchMistralUsage uses the Vibe keyring key when pi has no Mistral key", async () => {
+  await clearSessions();
+  const VIBE_KEY = "vibe-keychain-only-sentinel";
+  const mockFetch: typeof fetch = async (input, init) => {
+    assert.equal(String(input), "https://api.mistral.ai/v1/billing/budget");
+    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${VIBE_KEY}`);
+    return Response.json(budgetFixture);
+  };
+
+  const snapshot = await fetchMistral({
+    vibeKeyringApiKey: async () => VIBE_KEY,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(snapshot.error, undefined);
+  assert.equal(snapshot.windows.length, 2);
+});
+
+test("fetchMistralUsage does not read the Vibe keyring when a configured key works", async () => {
+  await clearSessions();
+  let keychainReads = 0;
+  const mockFetch: typeof fetch = async () => Response.json(budgetFixture);
+
+  const snapshot = await fetchMistral({
+    apiKey: SENTINEL_KEY,
+    vibeKeyringApiKey: async () => {
+      keychainReads += 1;
+      return undefined;
+    },
+    fetchImpl: mockFetch,
+  });
+  assert.equal(snapshot.error, undefined);
+  assert.equal(keychainReads, 0);
+});
+
+
+async function writeVibeEnv(contents: string): Promise<string> {
+  const dir = process.env.VIBE_HOME!;
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, ".env");
+  await writeFile(path, contents, "utf-8");
+  return path;
+}
+
+test("fetchMistralUsage falls back to Vibe's .env file when pi has no key", async () => {
+  await clearSessions();
+  const ENV_KEY = "vibe-envfile-sentinel";
+  const envPath = await writeVibeEnv(
+    `# Vibe persisted this because no keyring was available\nexport MISTRAL_API_KEY="${ENV_KEY}" # comment\n`,
+  );
+  const mockFetch: typeof fetch = async (input, init) => {
+    assert.equal(String(input), "https://api.mistral.ai/v1/billing/budget");
+    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${ENV_KEY}`);
+    return Response.json(budgetFixture);
+  };
+  try {
+    const snapshot = await fetchMistral({ fetchImpl: mockFetch });
+    assert.equal(snapshot.error, undefined);
+    assert.equal(snapshot.windows.length, 2);
+    assert.equal(JSON.stringify(snapshot).includes(ENV_KEY), false);
+  } finally {
+    await rm(envPath, { force: true });
+  }
+});
+
+test("readVibeKeyringApiKey reads the Vibe key from Linux Secret Service", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("needs a POSIX shell for the secret-tool stand-in");
+    return;
+  }
+  const binDir = join(tmpDir, "bin");
+  await mkdir(binDir, { recursive: true });
+  const scriptPath = join(binDir, "secret-tool");
+  const SENTINEL = "secret-service-sentinel";
+  await writeFile(
+    scriptPath,
+    `#!/bin/sh
+if [ "$1" = "lookup" ] && [ "$2" = "service" ] && [ "$3" = "ai.mistral.vibe" ] && [ "$4" = "username" ] && [ "$5" = "MISTRAL_API_KEY" ]; then
+  printf '%s\\n' '${SENTINEL}'
+  exit 0
+fi
+exit 1
+`,
+    "utf-8",
+  );
+  await chmod(scriptPath, 0o755);
+  const savedPath = process.env.PATH;
+  process.env.PATH = `${binDir}:${savedPath ?? ""}`;
+  try {
+    assert.equal(await readVibeKeyringApiKey("linux"), SENTINEL);
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
+  }
+});
+
+
+const OIDC_ISSUER = "https://auth.mistral.ai";
+const OIDC_CLIENT_ID = "829da7e7-628f-4795-829a-8cca609c76d4";
+const OIDC_AUDIENCE = "https://api.mistral.ai";
+
+function oidcToken(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const now = Date.now() / 1000;
+  return {
+    version: 1,
+    issuer: OIDC_ISSUER,
+    client_id: OIDC_CLIENT_ID,
+    audience: OIDC_AUDIENCE,
+    subject: "subject-1",
+    access_token: "access-sentinel",
+    refresh_token: "refresh-sentinel",
+    id_token: "oidc.fresh.token",
+    expires_at: now + 3600,
+    id_token_expires_at: now + 3600,
+    tenant: { selection: "", organization_id: "org-1", workspace_id: "ws-1" },
+    ...overrides,
+  };
+}
+
+async function writeOidcTokens(tokens: Record<string, unknown>): Promise<string> {
+  const dir = process.env.VIBE_HOME!;
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, "oidc_tokens.json");
+  await writeFile(
+    path,
+    JSON.stringify({
+      version: 1,
+      entries: { "cli-oidc:v1:tokens": JSON.stringify(tokens) },
+    }),
+    "utf-8",
+  );
+  return path;
+}
+
+test("fetchMistralUsage uses a fresh Vibe OIDC session", async () => {
+  await clearSessions();
+  const tokensPath = await writeOidcTokens(oidcToken());
+  const mockFetch: typeof fetch = async (input, init) => {
+    assert.equal(String(input), "https://api.mistral.ai/v1/billing/budget");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer oidc.fresh.token");
+    assert.equal(headers.get("x-external-organization-id"), "org-1");
+    assert.equal(headers.get("x-external-workspace-id"), "ws-1");
+    return Response.json(budgetFixture);
+  };
+  try {
+    const snapshot = await fetchMistral({ fetchImpl: mockFetch });
+    assert.equal(snapshot.error, undefined);
+    assert.equal(snapshot.windows.length, 2);
+    assert.equal(JSON.stringify(snapshot).includes("oidc.fresh.token"), false);
+  } finally {
+    await rm(tokensPath, { force: true });
+  }
+});
+
+test("fetchMistralUsage refreshes a stale Vibe OIDC token through Vibe", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("needs a POSIX shell for the Python stand-in");
+    return;
+  }
+  await clearSessions();
+  const expiredAt = Date.now() / 1000 - 60;
+  const tokensPath = await writeOidcTokens(
+    oidcToken({ expires_at: expiredAt, id_token_expires_at: expiredAt }),
+  );
+  const pythonPath = join(tmpDir, "fake-vibe-python");
+  await writeFile(
+    pythonPath,
+    "#!/bin/sh\nprintf '%s' 'VIBE_ID_TOKEN=oidc.refreshed.token'\n",
+    "utf-8",
+  );
+  await chmod(pythonPath, 0o755);
+  const savedPython = process.env.VIBE_PYTHON;
+  process.env.VIBE_PYTHON = pythonPath;
+  const mockFetch: typeof fetch = async (input, init) => {
+    assert.equal(String(input), "https://api.mistral.ai/v1/billing/budget");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer oidc.refreshed.token");
+    assert.equal(headers.get("x-external-organization-id"), "org-1");
+    return Response.json(budgetFixture);
+  };
+  try {
+    const snapshot = await fetchMistral({ fetchImpl: mockFetch });
+    assert.equal(snapshot.error, undefined);
+    assert.equal(snapshot.windows.length, 2);
+    assert.equal(JSON.stringify(snapshot).includes("oidc.refreshed.token"), false);
+  } finally {
+    if (savedPython === undefined) delete process.env.VIBE_PYTHON;
+    else process.env.VIBE_PYTHON = savedPython;
+    await rm(tokensPath, { force: true });
+  }
+});
+
+test("fetchMistralUsage discovers the OIDC tenant when none is stored", async () => {
+  await clearSessions();
+  const { tenant: _tenant, ...withoutTenant } = oidcToken();
+  const tokensPath = await writeOidcTokens(withoutTenant);
+  const calls: string[] = [];
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push(url);
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("authorization"), "Bearer oidc.fresh.token");
+    if (url === "https://api.mistral.ai/v1/users/me/workspaces?limit=100&offset=0") {
+      return Response.json({
+        workspaces: [{ id: "ws-discovered", organization_id: "org-discovered" }],
+      });
+    }
+    if (url === "https://api.mistral.ai/v1/billing/budget") {
+      assert.equal(headers.get("x-external-organization-id"), "org-discovered");
+      assert.equal(headers.get("x-external-workspace-id"), "ws-discovered");
+      return Response.json(budgetFixture);
+    }
+    assert.fail(`unexpected URL ${url}`);
+  };
+  try {
+    const snapshot = await fetchMistral({ fetchImpl: mockFetch });
+    assert.equal(snapshot.error, undefined);
+    assert.equal(snapshot.windows.length, 2);
+    assert.equal(calls.length, 2);
+  } finally {
+    await rm(tokensPath, { force: true });
+  }
+});
+
+test("provider dispatch maps vibe to Mistral and uses the Vibe keyring", async () => {
+  await clearSessions();
+  const VIBE_KEY = "vibe-dispatch-sentinel";
+  const mockFetch: typeof fetch = async (_input, init) => {
+    assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${VIBE_KEY}`);
+    return Response.json(budgetFixture);
+  };
+
+  const snapshot = await fetchProviderUsage("vibe", {
+    vibeKeyringApiKey: async () => VIBE_KEY,
+    fetchImpl: mockFetch,
+  });
+  assert.equal(snapshot?.provider, "Mistral");
+  assert.deepEqual(snapshot?.windows.map((w) => w.label), ["Month", "Vibe"]);
 });
 
 test("provider dispatch recognizes Mistral aliases", async () => {

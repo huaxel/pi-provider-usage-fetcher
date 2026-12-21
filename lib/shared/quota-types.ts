@@ -57,6 +57,8 @@ export interface QuotaFetchOptions {
   codexSource?: "http" | "app-server";
   /** Codex CLI executable for `codexSource: "app-server"`; defaults to `codex` on PATH. */
   codexBinary?: string;
+  /** Override the Vibe CLI OS keyring lookup for the Mistral fetcher (tests). */
+  vibeKeyringApiKey?: () => Promise<string | undefined>;
 }
 
 export type CursorLabelStyle = "footer" | "agentq";

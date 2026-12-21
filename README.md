@@ -17,7 +17,7 @@ Despite the name (historical), this package covers more than OpenCode Go:
 | **Synthetic** | `SYNTHETIC_API_KEY`, `auth.json`, explicit apiKey | `GET https://api.synthetic.new/v2/quotas` |
 | **z.ai / GLM** | Region-specific environment key, `auth.json`, explicit apiKey | `GET {api.z.ai or open.bigmodel.cn}/api/monitor/usage/quota/limit` |
 | **Grok / SuperGrok** | `GROK_OAUTH_TOKEN`, `GROK_ACCESS_TOKEN`, `auth.json` (`grok`), or `~/.grok/auth.json` | Grok CLI billing proxy (`cli-chat-proxy.grok.com/v1/billing?format=credits`) |
-| **Mistral** | API key (`auth.json`, `MISTRAL_API_KEY`), or `quota-sessions.json` (`mistral.cookie`) | `GET https://api.mistral.ai/v1/billing/budget` |
+| **Mistral** | API key (`auth.json`, `MISTRAL_API_KEY`, Vibe CLI OS keyring / `$VIBE_HOME/.env`), Vibe OIDC session, or `quota-sessions.json` (`mistral.cookie`) | `GET https://api.mistral.ai/v1/billing/budget` |
 | **Cursor** | `quota-sessions.json`, env, CodexBar, Cursor app DB | `cursor.com/api/usage-summary` |
 | **CommandCode** | `quota-sessions.json`, env, CodexBar | `api.commandcode.ai/internal/billing/*` |
 | **Openference** | API key from caller, `OPENFERENCE_API_KEY`, or `auth.json` | `GET https://openference.com/api/user/me` |
@@ -103,7 +103,7 @@ await fetchCommandCodeUsage();
 const openference = await fetchOpenferenceUsage(process.env.OPENFERENCE_API_KEY);
 ```
 
-Auth resolution order: provider-specific explicit key → environment variable → `auth.json` credential. For Cursor and CommandCode cookies, the existing order is `quota-sessions.json` → env vars → legacy `auth.json` cookies → CodexBar manual cookies → (Cursor only) desktop app token. Mistral prefers its API key and falls back to `quota-sessions.json`.
+Auth resolution order: provider-specific explicit key → environment variable → `auth.json` credential. For Cursor and CommandCode cookies, the existing order is `quota-sessions.json` → env vars → legacy `auth.json` cookies → CodexBar manual cookies → (Cursor only) desktop app token. Mistral tries its API keys in order (explicit → `MISTRAL_API_KEY` → `auth.json` → Vibe's `$VIBE_HOME/.env` → Vibe CLI OS keyring), then a Vibe OIDC session, and then falls back to `quota-sessions.json`.
 
 ## Mistral
 
@@ -123,7 +123,9 @@ const snapshot = await fetchMistralUsage();
 
 ### With an API key (preferred)
 
-The API key comes from `options.apiKey`, then `MISTRAL_API_KEY`, then the `mistral` entry in `auth.json`. It reads:
+The API key comes from `options.apiKey`, then `MISTRAL_API_KEY`, then the `mistral` entry in `auth.json`. If that key is missing or rejected, the fetcher also reads Vibe's own credential: the `ai.mistral.vibe` entry (`MISTRAL_API_KEY`) from the macOS Keychain or Linux Secret Service (via `secret-tool`), and the plaintext `$VIBE_HOME/.env` fallback Vibe writes on headless/container/SSH hosts. This lets the `vibe` provider's row follow the account Vibe actually bills even when `auth.json` holds an older key.
+
+When Vibe is signed in through OIDC instead (`ai.mistral.vibe.oidc` in the OS keyring or `$VIBE_HOME/oidc_tokens.json`, scoped by `VIBE_CLI_OIDC_*`), the fetcher sends Vibe's ID token with the organization/workspace headers the Mistral API requires. A fresh ID token is used as-is; an expired one is refreshed through the installed Vibe CLI's own resolver so token rotation, locking and validation stay with Vibe. It reads:
 
 - `GET https://api.mistral.ai/v1/billing/budget` — `api_budget` and `vibe_budget`, each with `usage_percentage`, `initial_budget`, `currency`, `reset_at`
 
