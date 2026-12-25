@@ -13,6 +13,8 @@ export * from "./lib/cursor/cursor-auth.ts";
 export * from "./lib/cursor/cursor.ts";
 export * from "./lib/commandcode/commandcode.ts";
 export * from "./lib/openference/openference.ts";
+export * from "./lib/dl/dl.ts";
+export * from "./lib/vercel/vercel.ts";
 export * from "./lib/opencode-go/opencode-go.ts";
 export * from "./lib/claude/claude.ts";
 export * from "./lib/claude/rate-limit-headers.ts";

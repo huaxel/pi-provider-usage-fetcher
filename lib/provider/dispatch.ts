@@ -15,6 +15,8 @@ import { fetchCursorUsage } from "../cursor/cursor.ts";
 import { fetchCommandCodeUsage } from "../commandcode/commandcode.ts";
 import { fetchOpenferenceUsage } from "../openference/openference.ts";
 import { fetchOpencodeGoUsage } from "../opencode-go/opencode-go.ts";
+import { fetchDlUsage } from "../dl/dl.ts";
+import { fetchVercelGatewayUsage } from "../vercel/vercel.ts";
 import { safeError } from "../shared/format.ts";
 
 export const PROVIDER_MAP: Record<string, string> = {
@@ -49,6 +51,11 @@ export const PROVIDER_MAP: Record<string, string> = {
   cursor: "cursor",
   commandcode: "commandcode",
   openference: "openference",
+  dl: "dl",
+  directionallylocal: "dl",
+  "vercel-ai-gateway": "vercel-ai-gateway",
+  "vercel-gateway": "vercel-ai-gateway",
+  vercel: "vercel-ai-gateway",
 };
 
 export function detectProvider(providerId: string): string | null {
@@ -75,6 +82,8 @@ export const PROVIDER_FETCHERS: Record<string, ProviderFetcher> = {
   cursor: () => fetchCursorUsage(),
   commandcode: () => fetchCommandCodeUsage(),
   openference: (options) => fetchOpenferenceUsage(options?.apiKey, options),
+  dl: (options) => fetchDlUsage(options),
+  "vercel-ai-gateway": (options) => fetchVercelGatewayUsage(options),
 };
 
 export async function fetchProviderUsage(

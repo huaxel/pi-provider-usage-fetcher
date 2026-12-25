@@ -42,6 +42,10 @@ test("detectProvider maps aliases and canonical names", () => {
   assert.equal(detectProvider("cursor"), "cursor");
   assert.equal(detectProvider("commandcode"), "commandcode");
   assert.equal(detectProvider("openference"), "openference");
+  assert.equal(detectProvider("dl"), "dl");
+  assert.equal(detectProvider("directionallylocal"), "dl");
+  assert.equal(detectProvider("vercel-ai-gateway"), "vercel-ai-gateway");
+  assert.equal(detectProvider("vercel"), "vercel-ai-gateway");
   assert.equal(detectProvider("unknown-provider"), null);
   assert.equal(detectProvider(""), null);
 });
