@@ -19,7 +19,7 @@ Despite the name (historical), this package covers more than OpenCode Go:
 | **Grok / SuperGrok** | `GROK_OAUTH_TOKEN`, `GROK_ACCESS_TOKEN`, `auth.json` (`grok`), or `~/.grok/auth.json` | Grok CLI billing proxy (`cli-chat-proxy.grok.com/v1/billing?format=credits`) |
 | **Mistral** | API key (`auth.json`, `MISTRAL_API_KEY`, Vibe CLI OS keyring / `$VIBE_HOME/.env`), Vibe OIDC session, or `quota-sessions.json` (`mistral.cookie`) | `GET https://api.mistral.ai/v1/billing/budget` |
 | **Cursor** | `quota-sessions.json`, env, CodexBar, Cursor app DB | `cursor.com/api/usage-summary` |
-| **CommandCode** | `quota-sessions.json`, env, CodexBar | `api.commandcode.ai/internal/billing/*` |
+| **CommandCode** | Bearer token (`COMMAND_CODE_API_KEY`, `auth.json`, `~/.commandcode/auth.json`), then cookie fallback (`quota-sessions.json`, env, CodexBar) | `api.commandcode.ai/alpha/billing/*`, fallback `api.commandcode.ai/internal/billing/*` |
 | **Openference** | API key from caller, `OPENFERENCE_API_KEY`, or `auth.json` | `GET https://openference.com/api/user/me` |
 
 Legacy OpenCode Go dashboard cookie scraping remains as a fallback when no API key is configured.
@@ -103,7 +103,7 @@ await fetchCommandCodeUsage();
 const openference = await fetchOpenferenceUsage(process.env.OPENFERENCE_API_KEY);
 ```
 
-Auth resolution order: provider-specific explicit key → environment variable → `auth.json` credential. For Cursor and CommandCode cookies, the existing order is `quota-sessions.json` → env vars → legacy `auth.json` cookies → CodexBar manual cookies → (Cursor only) desktop app token. Mistral tries its API keys in order (explicit → `MISTRAL_API_KEY` → `auth.json` → Vibe's `$VIBE_HOME/.env` → Vibe CLI OS keyring), then a Vibe OIDC session, and then falls back to `quota-sessions.json`.
+Auth resolution order: provider-specific explicit key → environment variable → `auth.json` credential. For CommandCode usage, a Bearer token (env `COMMAND_CODE_API_KEY`/`COMMANDCODE_API_KEY`, Pi `auth.json` `commandcode`/`command-code`, then `~/.commandcode/auth.json`) is tried first against `alpha/billing/credits` + `alpha/usage/summary` (`?orgId=` only when `whoami` returns an org; personal accounts return `org: null` and need none); the browser-session cookie path remains as fallback. For Cursor and CommandCode cookies, the existing order is `quota-sessions.json` → env vars → legacy `auth.json` cookies → CodexBar manual cookies → (Cursor only) desktop app token. Mistral tries its API keys in order (explicit → `MISTRAL_API_KEY` → `auth.json` → Vibe's `$VIBE_HOME/.env` → Vibe CLI OS keyring), then a Vibe OIDC session, and then falls back to `quota-sessions.json`.
 
 ## Mistral
 

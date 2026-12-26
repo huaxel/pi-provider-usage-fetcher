@@ -41,6 +41,7 @@ test("detectProvider maps aliases and canonical names", () => {
   assert.equal(detectProvider("z.ai"), "zai");
   assert.equal(detectProvider("cursor"), "cursor");
   assert.equal(detectProvider("commandcode"), "commandcode");
+  assert.equal(detectProvider("command-code"), "commandcode");
   assert.equal(detectProvider("openference"), "openference");
   assert.equal(detectProvider("dl"), "dl");
   assert.equal(detectProvider("directionallylocal"), "dl");

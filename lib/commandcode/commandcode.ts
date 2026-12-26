@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
 import { clampPercent, formatResetTime, safeError } from "../shared/format.ts";
 import { authProviderBlock, loadAuthJson, resolveAuthValue } from "../auth/auth.ts";
@@ -92,6 +95,41 @@ export function resolveCommandCodeCookieHeader(): string | undefined {
   const codexBar = codexBarProviderCookie("commandcode");
   if (codexBar) return extractSessionCookie(codexBar);
 
+  return undefined;
+}
+
+export function resolveCommandCodeBearerToken(): string | undefined {
+  for (const envName of ["COMMAND_CODE_API_KEY", "COMMANDCODE_API_KEY"]) {
+    const fromEnv = process.env[envName]?.trim();
+    if (fromEnv) return fromEnv;
+  }
+
+  const auth = loadAuthJson();
+  for (const providerId of ["commandcode", "command-code"]) {
+    const entry = auth[providerId];
+    if (typeof entry === "string") {
+      const value = resolveAuthValue(entry);
+      if (value) return value;
+      continue;
+    }
+    const block = authProviderBlock(auth, providerId);
+    if (!block) continue;
+    for (const field of ["access", "key", "token"]) {
+      const value = resolveAuthValue(block[field]);
+      if (value) return value;
+    }
+  }
+
+  try {
+    const path = join(homedir(), ".commandcode", "auth.json");
+    if (existsSync(path)) {
+      const parsed = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+      const apiKey = parsed.apiKey;
+      if (typeof apiKey === "string" && apiKey.trim()) return apiKey.trim();
+    }
+  } catch {
+    // Missing or malformed file: fall through to the cookie path.
+  }
   return undefined;
 }
 
@@ -198,10 +236,88 @@ async function fetchCommandCodeJson(path: string, cookieHeader: string): Promise
   }
 }
 
+async function fetchCommandCodeAlphaJson(path: string, token: string): Promise<any> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const response = await fetch(`${COMMAND_CODE_API}${path}`, {
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        Authorization: `Bearer ${token}`,
+        "User-Agent": "pi-provider-usage",
+      },
+      redirect: "error",
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchCommandCodeUsageWithBearer(token: string): Promise<QuotaSnapshot> {
+  let orgId = "";
+  try {
+    const whoami = await fetchCommandCodeAlphaJson("/alpha/whoami", token);
+    if (typeof whoami?.org?.id === "string") orgId = whoami.org.id;
+  } catch {
+    // Personal accounts return org: null; credits still work without orgId.
+  }
+  const qs = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
+
+  const creditsData = await fetchCommandCodeAlphaJson(`/alpha/billing/credits${qs}`, token);
+  const credits = parseCommandCodeCredits(creditsData);
+  const windows = buildCommandCodeWindows(credits, {}).filter((w) => w.label !== "Month");
+
+  let spent = 0;
+  try {
+    const summary = await fetchCommandCodeAlphaJson(`/alpha/usage/summary${qs}`, token);
+    spent = toNumber(summary?.totalCost) ?? 0;
+  } catch {
+    // Monthly percent is optional; 5h/weekly windows still render.
+  }
+  const rawCredits = creditsData?.credits ?? {};
+  const remaining =
+    (toNumber(rawCredits.monthlyCredits) ?? 0) +
+    (toNumber(rawCredits.purchasedCredits) ?? 0) +
+    (toNumber(rawCredits.freeCredits) ?? 0);
+  const total = remaining + spent;
+  if (total > 0 && spent >= 0) {
+    const monthlyResetAt = parseDate(rawCredits.monthlyResetAt);
+    windows.push({
+      label: "Month",
+      usedPercent: clampPercent((spent / total) * 100),
+      resetsIn: monthlyResetAt ? formatResetTime(monthlyResetAt) : undefined,
+      resetsAt: monthlyResetAt ? monthlyResetAt.toISOString() : null,
+      resetDescription: monthlyResetAt ? formatResetTime(monthlyResetAt) : undefined,
+    });
+  }
+
+  return { provider: "CommandCode", windows, fetchedAt: Date.now() };
+}
+
 export async function fetchCommandCodeUsage(): Promise<QuotaSnapshot> {
+  const bearerToken = resolveCommandCodeBearerToken();
+  let bearerError: unknown;
+  if (bearerToken) {
+    try {
+      const snapshot = await fetchCommandCodeUsageWithBearer(bearerToken);
+      if (snapshot.windows.length > 0) return snapshot;
+      bearerError = new Error("HTTP 401");
+    } catch (error) {
+      bearerError = error;
+    }
+  }
+
   const cookieHeader = resolveCommandCodeCookieHeader();
   if (!cookieHeader) {
-    return { provider: "CommandCode", windows: [], error: "no-auth", fetchedAt: Date.now() };
+    return {
+      provider: "CommandCode",
+      windows: [],
+      error: bearerToken ? safeError(bearerError) : "no-auth",
+      fetchedAt: Date.now(),
+    };
   }
 
   try {

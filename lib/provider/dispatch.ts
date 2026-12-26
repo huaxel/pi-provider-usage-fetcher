@@ -50,6 +50,7 @@ export const PROVIDER_MAP: Record<string, string> = {
   "vibe-acp": "mistral",
   cursor: "cursor",
   commandcode: "commandcode",
+  "command-code": "commandcode",
   openference: "openference",
   dl: "dl",
   directionallylocal: "dl",
