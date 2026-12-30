@@ -12,3 +12,7 @@ export * from "../cursor/cursor.ts";
 export * from "../commandcode/commandcode.ts";
 export * from "../openference/openference.ts";
 export * from "../opencode-go/opencode-go.ts";
+export * from "../grok/grok.ts";
+export * from "../mistral/mistral.ts";
+export * from "../dl/dl.ts";
+export * from "../vercel/vercel.ts";

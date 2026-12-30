@@ -57,7 +57,9 @@
     "./synthetic.ts": "./dist/lib/synthetic/synthetic.js",
     "./zai.ts": "./dist/lib/zai/zai.js",
     "./grok.ts": "./dist/lib/grok/grok.js",
-    "./mistral.ts": "./dist/lib/mistral/mistral.js"
+    "./mistral.ts": "./dist/lib/mistral/mistral.js",
+    "./dl.ts": "./dist/lib/dl/dl.js",
+    "./vercel.ts": "./dist/lib/vercel/vercel.js"
   },
   "files": [
     "dist/",
