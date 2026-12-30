@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { readTextLimited } from "../shared/http.ts";
+import { finiteNumber } from "../shared/parse.ts";
 import type { QuotaFetchOptions } from "../shared/quota-types.ts";
 import { readVibeKeyringSecret, vibeHomePath } from "./vibe-secrets.ts";
 
@@ -89,10 +90,6 @@ export function resolveVibeOidcConfig(
   const audience = env.VIBE_CLI_OIDC_AUDIENCE?.trim() || registration?.audience || "";
   if (!httpsUrl(issuer) || !clientId || !httpsUrl(audience)) return undefined;
   return { issuer, clientId, audience };
-}
-
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function nonEmptyString(value: unknown): string | undefined {
