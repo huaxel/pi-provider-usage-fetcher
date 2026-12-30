@@ -10,26 +10,16 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
 import { clampPercent, formatResetTime, safeError } from "../shared/format.ts";
+import { readTextLimited } from "../shared/http.ts";
+import { asObject, finiteNumber, parseDateString, type JsonObject } from "../shared/parse.ts";
 
 export const DEFAULT_DL_BASE_URL = "https://api.dl.new";
 /** dl's weekly allowance is the one shared budget that stops the session. */
 const WEEK_MINUTES = 7 * 24 * 60;
 
-type JsonObject = Record<string, unknown>;
-
 interface DlCredential {
   key: string;
   baseUrl: string;
-}
-
-function asObject(value: unknown): JsonObject | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonObject)
-    : undefined;
-}
-
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 /** Accept an origin, an origin ending in /v1, or leave it undefined. */
@@ -84,9 +74,7 @@ export function parseDlUsage(raw: unknown, now: number = Date.now()): QuotaWindo
   const usedPercent = sharePct ?? (usedShare !== undefined ? usedShare * 100 : undefined);
   if (usedPercent === undefined) return [];
 
-  const resetsAt = typeof object?.resetsAt === "string" ? object.resetsAt : undefined;
-  const resetDate = resetsAt ? new Date(resetsAt) : undefined;
-  const validReset = resetDate && !Number.isNaN(resetDate.getTime()) ? resetDate : undefined;
+  const validReset = parseDateString(object?.resetsAt);
 
   return [
     {
@@ -110,30 +98,26 @@ export async function fetchDlUsage(options: QuotaFetchOptions = {}): Promise<Quo
   }
 
   const { timeoutMs = 10_000, fetchImpl = fetch } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response: Response;
-    try {
-      response = await fetchImpl(`${credential.baseUrl}/v1/usage`, {
-        headers: {
-          accept: "application/json",
-          authorization: `Bearer ${credential.key}`,
-          "x-dl-harness": "pi",
-        },
-        redirect: "error",
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    const response = await fetchImpl(`${credential.baseUrl}/v1/usage`, {
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${credential.key}`,
+        "x-dl-harness": "pi",
+      },
+      redirect: "error",
+      signal: controller.signal,
+    });
 
     if (response.status === 401 || response.status === 403) {
       return { provider: "dl", windows: [], error: "auth-expired", fetchedAt };
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-    const raw: unknown = await response.json();
+    // Keep the abort timer active through the body read and cap its size.
+    const raw: unknown = JSON.parse(await readTextLimited(response));
     const windows = parseDlUsage(raw);
     const body = asObject(raw);
     const plan = typeof body?.plan === "string" && body.plan.trim() ? body.plan.trim() : undefined;
@@ -146,5 +130,7 @@ export async function fetchDlUsage(options: QuotaFetchOptions = {}): Promise<Quo
     };
   } catch (error) {
     return { provider: "dl", windows: [], error: safeError(error), fetchedAt };
+  } finally {
+    clearTimeout(timer);
   }
 }

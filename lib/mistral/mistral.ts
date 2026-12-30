@@ -2,7 +2,8 @@ import { authCredential } from "../auth/auth.ts";
 import { quotaSessionCookie } from "../auth/web-sessions.ts";
 import { clampPercent, formatResetTime, safeError } from "../shared/format.ts";
 import { fetchJson, readTextLimited } from "../shared/http.ts";
-import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
+import { asObject, numericValue, parseDateString, type JsonObject } from "../shared/parse.ts";
+import type { QuotaErrorCode, QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
 import {
   readVibeEnvFileApiKey,
   readVibeKeyringApiKey,
@@ -44,29 +45,6 @@ export interface MistralBudget {
 export interface MistralBudgets {
   api?: MistralBudget;
   vibe?: MistralBudget;
-}
-
-type JsonObject = Record<string, unknown>;
-
-function asRecord(value: unknown): JsonObject | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonObject)
-    : undefined;
-}
-
-function finiteNumber(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim()) {
-    const parsed = Number(value.trim());
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-  return undefined;
-}
-
-function parseDate(value: unknown): Date | undefined {
-  if (typeof value !== "string" || !value.trim()) return undefined;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date : undefined;
 }
 
 /** End index (exclusive) of the JSON container starting at `start`, or -1. */
@@ -130,16 +108,16 @@ function flightText(html: string): string {
 }
 
 function parseBudgetEntry(value: unknown): MistralBudget | undefined {
-  const record = asRecord(value);
+  const record = asObject(value);
   if (!record) return undefined;
-  const usagePercentage = finiteNumber(record.usage_percentage);
-  const initialBudget = finiteNumber(record.initial_budget);
+  const usagePercentage = numericValue(record.usage_percentage);
+  const initialBudget = numericValue(record.initial_budget);
   const currency =
     typeof record.currency === "string" ? record.currency.trim().toUpperCase() : "";
   if (usagePercentage === undefined || usagePercentage < 0) return undefined;
   if (initialBudget === undefined || initialBudget <= 0) return undefined;
   if (!currency) return undefined;
-  return { usagePercentage, initialBudget, currency, resetAt: parseDate(record.reset_at) };
+  return { usagePercentage, initialBudget, currency, resetAt: parseDateString(record.reset_at) };
 }
 
 /**
@@ -149,7 +127,7 @@ function parseBudgetEntry(value: unknown): MistralBudget | undefined {
  * omits the nested key.
  */
 export function parseMistralBudgets(data: unknown): MistralBudgets {
-  const root = asRecord(data);
+  const root = asObject(data);
   if (!root) return {};
   return collectBudgets(root, true);
 }
@@ -187,7 +165,7 @@ function findBudgetObject(text: string): JsonObject | undefined {
     } catch {
       throw new Error("invalid-response");
     }
-    const record = asRecord(parsed);
+    const record = asObject(parsed);
     if (record) return record;
   }
   return undefined;
@@ -224,6 +202,8 @@ function budgetWindow(label: string, budget: MistralBudget): QuotaWindow {
   return {
     label,
     usedPercent: clampPercent(budget.usagePercentage),
+    windowMinutes: 30 * 24 * 60,
+    kind: "monthly",
     ...(resetDate
       ? { resetsAt: resetDate.toISOString(), resetsIn: formatResetTime(resetDate) }
       : {}),
@@ -243,7 +223,7 @@ export function buildMistralWindows(budgets: MistralBudgets): QuotaWindow[] {
 
 /** `safeError` keeps only HTTP statuses and timeouts; a page that is not the
  * subscription page is worth naming, because it is not an auth problem. */
-function safeMistralError(error: unknown): string {
+function safeMistralError(error: unknown): QuotaErrorCode {
   if (error instanceof Error && error.message === "invalid-response") return "invalid-response";
   return safeError(error);
 }
@@ -276,7 +256,7 @@ async function fetchMistralBudgetWindows(
   headers: Record<string, string>,
   timeoutMs: number,
   fetchImpl: typeof fetch,
-): Promise<{ windows?: QuotaWindow[]; error?: string }> {
+): Promise<{ windows?: QuotaWindow[]; error?: QuotaErrorCode }> {
   try {
     const { data } = await fetchJson(
       `${MISTRAL_API_ORIGIN}${MISTRAL_BUDGET_PATH}`,
@@ -343,7 +323,7 @@ export async function fetchMistralUsage(options: QuotaFetchOptions = {}): Promis
   const fetchImpl = options.fetchImpl ?? fetch;
   const apiKeys = mistralApiKeys(options);
   const cookieHeader = quotaSessionCookie("mistral");
-  let failure: string | undefined;
+  let failure: QuotaErrorCode | undefined;
 
   for (const apiKey of apiKeys) {
     const attempt = await fetchMistralBudgetWindows(apiKeyHeaders(apiKey), timeoutMs, fetchImpl);

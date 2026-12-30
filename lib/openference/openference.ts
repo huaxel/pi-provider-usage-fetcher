@@ -12,15 +12,14 @@
 // this parser mirrors that.
 import type { QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
 import { clampPercent, safeError } from "../shared/format.ts";
+import { readTextLimited } from "../shared/http.ts";
+import { asObject, numericValue, type JsonObject } from "../shared/parse.ts";
+import { kindForWindowMinutes } from "../shared/windows.ts";
 import { authCredential, resolveAuthValue } from "../auth/auth.ts";
 
 export const OPENFERENCE_USAGE_URL = "https://openference.com/api/user/me";
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const DEFAULT_WINDOW_HOURS = 5;
-
-interface JsonObject {
-  [key: string]: unknown;
-}
 
 export interface FetchOpenferenceUsageOptions {
   /** Abort timeout in ms (default 10_000). */
@@ -29,19 +28,6 @@ export interface FetchOpenferenceUsageOptions {
   fetchImpl?: typeof fetch;
   /** Clock override for tests. */
   now?: () => number;
-}
-
-function asObject(value: unknown): JsonObject | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonObject)
-    : undefined;
-}
-
-function finiteNumber(value: unknown): number | undefined {
-  if (typeof value !== "number" && typeof value !== "string") return undefined;
-  if (typeof value === "string" && !value.trim()) return undefined;
-  const n = Number(value);
-  return Number.isFinite(n) ? n : undefined;
 }
 
 function formatResetIn(seconds: number): string {
@@ -56,12 +42,18 @@ function formatResetIn(seconds: number): string {
   return remainingHours ? `${days}d${remainingHours}h` : `${days}d`;
 }
 
-function resetInFromEpochMs(ms: unknown, now: number): string | undefined {
-  const value = finiteNumber(ms);
+function resetDateFromEpochMs(ms: unknown): Date | undefined {
+  const value = numericValue(ms);
   if (value === undefined) return undefined;
   // Openference reports resets as epoch milliseconds.
   const milliseconds = value > 10_000_000_000 ? value : value * 1000;
-  return formatResetIn(Math.max(0, Math.ceil((milliseconds - now) / 1000)));
+  const date = new Date(milliseconds);
+  return Number.isFinite(date.getTime()) ? date : undefined;
+}
+
+function resetInFromDate(date: Date | undefined, now: number): string | undefined {
+  if (!date) return undefined;
+  return formatResetIn(Math.max(0, Math.ceil((date.getTime() - now) / 1000)));
 }
 
 /**
@@ -76,28 +68,34 @@ function pickUsed(
   requestsKey: string,
 ): number | undefined {
   return (
-    finiteNumber(usage?.[quotaKey]) ??
-    finiteNumber(limits?.[quotaKey]) ??
-    finiteNumber(limits?.[requestsKey])
+    numericValue(usage?.[quotaKey]) ??
+    numericValue(limits?.[quotaKey]) ??
+    numericValue(limits?.[requestsKey])
   );
 }
 
 function pickLimit(plan: JsonObject | undefined, key: string): number | undefined {
-  const value = finiteNumber(plan?.[key]);
+  const value = numericValue(plan?.[key]);
   return value !== undefined && value > 0 ? value : undefined;
 }
 
 function buildWindow(
   used: number | undefined,
   limit: number | undefined,
-  reset: string | undefined,
+  resetDate: Date | undefined,
+  now: number,
   label: string,
+  windowMinutes: number,
 ): QuotaWindow | null {
   if (used === undefined || limit === undefined || limit <= 0) return null;
+  const kind = kindForWindowMinutes(windowMinutes);
   return {
     label,
     usedPercent: clampPercent((used / limit) * 100),
-    resetsIn: reset,
+    windowMinutes,
+    ...(kind ? { kind } : {}),
+    resetsIn: resetInFromDate(resetDate, now),
+    ...(resetDate ? { resetsAt: resetDate.toISOString() } : {}),
   };
 }
 
@@ -112,60 +110,32 @@ export function parseOpenferenceUsage(raw: unknown, now: number = Date.now()): Q
 
   const windows: QuotaWindow[] = [];
 
-  const windowHours = finiteNumber(plan?.windowHours) ?? DEFAULT_WINDOW_HOURS;
+  const windowHours = numericValue(plan?.windowHours) ?? DEFAULT_WINDOW_HOURS;
   const window = buildWindow(
     pickUsed(usage, limits, "windowQuotaUsed", "windowRequests"),
     pickLimit(plan, "requestsPerWindow"),
-    resetInFromEpochMs(limits?.windowResetAt, now),
+    resetDateFromEpochMs(limits?.windowResetAt),
+    now,
     `${windowHours}h`,
+    windowHours * 60,
   );
   if (window) windows.push(window);
 
   const week = buildWindow(
     pickUsed(usage, limits, "weekQuotaUsed", "weekRequests"),
     pickLimit(plan, "requestsPerWeek"),
-    resetInFromEpochMs(limits?.weeklyResetAt, now),
+    resetDateFromEpochMs(limits?.weeklyResetAt),
+    now,
     "Week",
+    7 * 24 * 60,
   );
   if (week) windows.push(week);
 
   return windows;
 }
 
-async function readTextLimited(response: Response): Promise<string> {
-  const contentLength = Number(response.headers.get("content-length"));
-  if (Number.isFinite(contentLength) && contentLength > MAX_RESPONSE_BYTES) {
-    throw new Error("response-too-large");
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_RESPONSE_BYTES) {
-        await reader.cancel();
-        throw new Error("response-too-large");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
-}
-
 async function responseJson(response: Response): Promise<unknown> {
-  return JSON.parse(await readTextLimited(response));
+  return JSON.parse(await readTextLimited(response, MAX_RESPONSE_BYTES));
 }
 
 function quotaExceededWindows(raw: unknown, now: number): QuotaWindow[] {
@@ -173,11 +143,18 @@ function quotaExceededWindows(raw: unknown, now: number): QuotaWindow[] {
   if (!body) return [];
   const resetAt = typeof body.resets_at === "string" ? body.resets_at : undefined;
   const resetMs = resetAt ? Date.parse(resetAt) : NaN;
-  const resetsIn = Number.isFinite(resetMs)
-    ? formatResetIn(Math.max(0, Math.ceil((resetMs - now) / 1000)))
-    : undefined;
-  const window: QuotaWindow = { label: "5h", usedPercent: 100, resetsIn };
-  if (body.code === "weekly_request_limit_exceeded") window.label = "Week";
+  const resetDate = Number.isFinite(resetMs) ? new Date(resetMs) : undefined;
+  const resetsIn = resetInFromDate(resetDate, now);
+  const weekly = body.code === "weekly_request_limit_exceeded";
+  const windowMinutes = weekly ? 7 * 24 * 60 : 5 * 60;
+  const window: QuotaWindow = {
+    label: weekly ? "Week" : "5h",
+    usedPercent: 100,
+    windowMinutes,
+    kind: weekly ? "weekly" : "session",
+    resetsIn,
+    ...(resetDate ? { resetsAt: resetDate.toISOString() } : {}),
+  };
   return [window];
 }
 
@@ -191,28 +168,24 @@ export async function fetchOpenferenceUsage(
 
   const { timeoutMs = 10_000, fetchImpl = fetch, now = Date.now } = options;
   const fetchedAt = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response: Response;
-    try {
-      response = await fetchImpl(OPENFERENCE_USAGE_URL, {
-        headers: {
-          Authorization: `Bearer ${key}`,
-          Accept: "application/json",
-          "User-Agent": "pi/openference",
-        },
-        redirect: "error",
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    const response = await fetchImpl(OPENFERENCE_USAGE_URL, {
+      headers: {
+        Authorization: `Bearer ${key}`,
+        Accept: "application/json",
+        "User-Agent": "pi/openference",
+      },
+      redirect: "error",
+      signal: controller.signal,
+    });
 
     if (response.status === 401 || response.status === 403) {
       return { provider: "Openference", windows: [], error: "auth-expired", fetchedAt };
     }
 
+    // Keep the abort timer active through the body read.
     const body = await responseJson(response);
 
     if (response.status === 402) {
@@ -230,5 +203,7 @@ export async function fetchOpenferenceUsage(
     };
   } catch (error) {
     return { provider: "Openference", windows: [], error: safeError(error), fetchedAt };
+  } finally {
+    clearTimeout(timer);
   }
 }

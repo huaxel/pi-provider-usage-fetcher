@@ -8,35 +8,23 @@
 import type { QuotaCredits, QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
 import { authCredential, resolveAuthValue } from "../auth/auth.ts";
 import { clampPercent, formatResetTime, safeError } from "../shared/format.ts";
+import { readTextLimited } from "../shared/http.ts";
+import { asObject, numericValue, parseDateString, type JsonObject } from "../shared/parse.ts";
+import { kindForWindowMinutes } from "../shared/windows.ts";
 
 export const VERCEL_GATEWAY_CREDITS_URL = "https://ai-gateway.vercel.sh/v1/credits";
 const WINDOW_MINUTES = 5 * 60;
-
-type JsonObject = Record<string, unknown>;
-
-function asObject(value: unknown): JsonObject | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonObject)
-    : undefined;
-}
-
-/** Vercel sends money as decimal strings; accept numbers too. */
-function amount(value: unknown): number | undefined {
-  if (typeof value !== "number" && typeof value !== "string") return undefined;
-  if (typeof value === "string" && !value.trim()) return undefined;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
 
 function resetFields(
   raw: unknown,
   windowMinutes?: number,
 ): Pick<QuotaWindow, "windowMinutes" | "resetsAt" | "resetsIn" | "kind"> {
-  if (typeof raw !== "string") return {};
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return {};
+  const date = parseDateString(raw);
+  if (!date) return {};
   return {
-    ...(windowMinutes ? { windowMinutes, kind: "other" as const } : { kind: "monthly" as const }),
+    ...(windowMinutes
+      ? { windowMinutes, kind: kindForWindowMinutes(windowMinutes) ?? ("other" as const) }
+      : { kind: "monthly" as const }),
     resetsAt: date.toISOString(),
     resetsIn: formatResetTime(date),
   };
@@ -59,16 +47,16 @@ export function parseVercelCredits(raw: unknown): { windows: QuotaWindow[]; cred
   const windows: QuotaWindow[] = [];
   const pass = asObject(object.token_pass);
   if (pass) {
-    const granted = amount(pass.granted);
-    const remaining = amount(pass.remaining);
+    const granted = numericValue(pass.granted);
+    const remaining = numericValue(pass.remaining);
     if (granted !== undefined && remaining !== undefined) {
       const month = window("Pass", Math.max(0, granted - remaining), granted, pass.resets_at);
       if (month) windows.push(month);
     }
     const liveWindow = asObject(pass.window);
     if (liveWindow) {
-      const limit = amount(liveWindow.limit);
-      const used = amount(liveWindow.used);
+      const limit = numericValue(liveWindow.limit);
+      const used = numericValue(liveWindow.used);
       if (limit !== undefined && used !== undefined) {
         const fiveHour = window("5h", used, limit, liveWindow.resets_at, WINDOW_MINUTES);
         if (fiveHour) windows.push(fiveHour);
@@ -83,7 +71,7 @@ export function parseVercelCredits(raw: unknown): { windows: QuotaWindow[]; cred
       : typeof rawBalance === "number" && Number.isFinite(rawBalance)
         ? String(rawBalance)
         : undefined;
-  const balance = amount(rawBalance);
+  const balance = numericValue(rawBalance);
   const credits: QuotaCredits | undefined =
     balanceText === undefined
       ? undefined
@@ -114,29 +102,25 @@ export async function fetchVercelGatewayUsage(options: QuotaFetchOptions = {}): 
   }
 
   const { timeoutMs = 10_000, fetchImpl = fetch } = options;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response: Response;
-    try {
-      response = await fetchImpl(VERCEL_GATEWAY_CREDITS_URL, {
-        headers: {
-          authorization: `Bearer ${key}`,
-          "content-type": "application/json",
-        },
-        redirect: "error",
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    const response = await fetchImpl(VERCEL_GATEWAY_CREDITS_URL, {
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      redirect: "error",
+      signal: controller.signal,
+    });
 
     if (response.status === 401 || response.status === 403) {
       return { provider: "vercel-ai-gateway", windows: [], error: "auth-expired", fetchedAt };
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-    const raw: unknown = await response.json();
+    // Keep the abort timer active through the body read and cap its size.
+    const raw: unknown = JSON.parse(await readTextLimited(response));
     const { windows, credits } = parseVercelCredits(raw);
     return {
       provider: "vercel-ai-gateway",
@@ -147,5 +131,7 @@ export async function fetchVercelGatewayUsage(options: QuotaFetchOptions = {}): 
     };
   } catch (error) {
     return { provider: "vercel-ai-gateway", windows: [], error: safeError(error), fetchedAt };
+  } finally {
+    clearTimeout(timer);
   }
 }

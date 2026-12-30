@@ -103,7 +103,7 @@ test("fetchUsageApi keeps timeout active during body reads", async () => {
       })),
     });
     assert.equal(aborted, true);
-    assert.equal(result.error, "aborted");
+    assert.equal(result.error, "timeout");
   } finally { clearTimeout(fallback); }
 });
 
@@ -142,5 +142,5 @@ test("fetchUsageApi propagates fetch failures as errors, never throws", async ()
       throw new Error("boom");
     },
   });
-  assert.equal(result.error, "boom");
+  assert.equal(result.error, "unavailable");
 });

@@ -54,6 +54,18 @@ test("fetchDashboardUsage reports non-OK HTTP statuses as errors", async () => {
   assert.equal(result.rolling, null);
 });
 
+test("fetchDashboardUsage refuses to follow redirects while sending the cookie", async () => {
+  let seen: RequestInit | undefined;
+  const result = await fetchDashboardUsage("ws-1", "cookie-1", {
+    fetchImpl: async (_input, init) => {
+      seen = init;
+      return fakeResponse("https://opencode.ai/workspace/ws-1/go", 302) as unknown as Response;
+    },
+  });
+  assert.equal(seen?.redirect, "manual");
+  assert.equal(result.error, "auth-expired");
+});
+
 test("fetchDashboardUsage sends cookie and default user agent", async () => {
   let seen: RequestInit | undefined;
   await fetchDashboardUsage("ws-1", "cookie-1", {
@@ -75,5 +87,5 @@ test("fetchDashboardUsage propagates fetch failures as errors, never throws", as
       throw new Error("boom");
     },
   });
-  assert.equal(result.error, "boom");
+  assert.equal(result.error, "unavailable");
 });

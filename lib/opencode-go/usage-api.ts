@@ -6,6 +6,7 @@
 // scraping. This module is the API-first source of usage data; the dashboard
 // parser (lib/dashboard.ts) remains only as a legacy fallback for configs
 // that predate the API.
+import { safeError } from "../shared/format.ts";
 import type {
   OpenCodeGoApiResponse,
   OpenCodeGoDashboardUsage,
@@ -125,9 +126,8 @@ export async function fetchUsageApi(
     const parsed = parseUsageApiJson(await responseJsonLimited(response), now());
     return parsed;
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : String(error ?? "unknown");
-    return { rolling: null, weekly: null, monthly: null, error: message };
+    const code = controller.signal.aborted ? "timeout" : safeError(error);
+    return { rolling: null, weekly: null, monthly: null, error: code };
   } finally {
     clearTimeout(timer);
     // Also close unread error bodies and reject an in-flight body read on timeout.

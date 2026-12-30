@@ -149,7 +149,14 @@ test("fetchOpenferenceUsage turns a 402 quota-exceeded body into a full bar", as
         resets_at: new Date(NOW + 3_600_000).toISOString(),
       }),
   });
-  assert.deepEqual(snapshot.windows, [{ label: "5h", usedPercent: 100, resetsIn: "1h" }]);
+  assert.deepEqual(snapshot.windows, [{
+    label: "5h",
+    usedPercent: 100,
+    windowMinutes: 300,
+    kind: "session",
+    resetsIn: "1h",
+    resetsAt: new Date(NOW + 3_600_000).toISOString(),
+  }]);
   assert.equal(snapshot.error, undefined);
 });
 

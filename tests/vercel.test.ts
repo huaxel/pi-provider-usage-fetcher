@@ -49,7 +49,7 @@ test("parseVercelCredits builds the pass and 5h windows", () => {
   assert.equal(pass!.resetsAt, PASS_RESET);
 
   assert.equal(fiveHour!.label, "5h");
-  assert.equal(fiveHour!.kind, "other");
+  assert.equal(fiveHour!.kind, "session");
   assert.equal(fiveHour!.windowMinutes, 300);
   assert.ok(fiveHour!.usedPercent > 0.7 && fiveHour!.usedPercent < 0.8);
   assert.equal(fiveHour!.resetsAt, WINDOW_RESET);

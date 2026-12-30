@@ -5,30 +5,35 @@ import { fetchDashboardUsage } from "./fetch.ts";
 import type { OpenCodeGoWindow } from "./types.ts";
 import { fetchUsageApi } from "./usage-api.ts";
 
+function opencodeGoWindow(
+  source: OpenCodeGoWindow,
+  label: string,
+  windowMinutes: number,
+  kind: QuotaWindow["kind"],
+): QuotaWindow {
+  const resetInSec = Number.isFinite(source.resetInSec) ? Math.max(0, source.resetInSec) : 0;
+  return {
+    label,
+    usedPercent: clampPercent(source.usagePercent),
+    windowMinutes,
+    ...(kind ? { kind } : {}),
+    resetsIn: formatResetSeconds(source.resetInSec),
+    resetsAt: new Date(Date.now() + resetInSec * 1000).toISOString(),
+  };
+}
+
 export function buildOpencodeGoWindows(
   parsed: { rolling: OpenCodeGoWindow | null; weekly: OpenCodeGoWindow | null; monthly: OpenCodeGoWindow | null },
 ): QuotaWindow[] {
   const windows: QuotaWindow[] = [];
   if (parsed.rolling) {
-    windows.push({
-      label: "5h",
-      usedPercent: clampPercent(parsed.rolling.usagePercent),
-      resetsIn: formatResetSeconds(parsed.rolling.resetInSec),
-    });
+    windows.push(opencodeGoWindow(parsed.rolling, "5h", 5 * 60, "session"));
   }
   if (parsed.weekly) {
-    windows.push({
-      label: "Week",
-      usedPercent: clampPercent(parsed.weekly.usagePercent),
-      resetsIn: formatResetSeconds(parsed.weekly.resetInSec),
-    });
+    windows.push(opencodeGoWindow(parsed.weekly, "Week", 7 * 24 * 60, "weekly"));
   }
   if (parsed.monthly) {
-    windows.push({
-      label: "Month",
-      usedPercent: clampPercent(parsed.monthly.usagePercent),
-      resetsIn: formatResetSeconds(parsed.monthly.resetInSec),
-    });
+    windows.push(opencodeGoWindow(parsed.monthly, "Month", 30 * 24 * 60, "monthly"));
   }
   return windows;
 }
@@ -43,6 +48,7 @@ export async function fetchOpencodeGoUsage(
   const key =
     options.apiKey ||
     resolveAuthValue(process.env.OPENCODE_API_KEY) ||
+    resolveAuthValue(process.env.OPENCODE_GO_KEY) ||
     authCredential("opencode-go", "opencode");
 
   if (key) {
@@ -57,6 +63,14 @@ export async function fetchOpencodeGoUsage(
         fetchedAt: Date.now(),
       };
     }
+    // A configured key that failed is not "no auth"; report its own error
+    // instead of falling through to the legacy dashboard cookie path.
+    return {
+      provider: "opencode-go",
+      windows: [],
+      error: usage.error ?? "invalid-response",
+      fetchedAt: Date.now(),
+    };
   }
 
   // Fall back to single-account quota-status config.
@@ -67,7 +81,10 @@ export async function fetchOpencodeGoUsage(
     return { provider: "opencode-go", windows: [], error: "no-auth", fetchedAt: Date.now() };
   }
 
-  const parsed = await fetchDashboardUsage(workspaceId, authCookie);
+  const parsed = await fetchDashboardUsage(workspaceId, authCookie, {
+    timeoutMs: options.timeoutMs,
+    fetchImpl: options.fetchImpl,
+  });
   if (!parsed || (!parsed.rolling && !parsed.weekly && !parsed.monthly)) {
     return { provider: "opencode-go", windows: [], error: parsed?.error || "no-auth", fetchedAt: Date.now() };
   }

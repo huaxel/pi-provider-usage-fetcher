@@ -134,6 +134,8 @@ test("parseMistralBudgets maps both allowances into windows", () => {
   assert.equal(windows[0]!.usedPercent, 40);
   assert.equal(windows[1]!.usedPercent, 12.5);
   assert.equal(windows[0]!.resetsAt, RESET_AT);
+  assert.equal(windows[0]!.windowMinutes, 43_200);
+  assert.equal(windows[0]!.kind, "monthly");
   assert.equal(windows[0]!.resetDescription, "\u20ac20.00 / \u20ac50.00 \u00b7 \u20ac30.00 left");
 });
 
@@ -297,12 +299,12 @@ test("fetchMistralUsage uses the session cookie when no key is configured", asyn
   assert.equal(snapshot.windows[0]!.usedPercent, 40);
 });
 
-test("fetchMistralUsage maps a rejected key and no cookie to an HTTP error", async () => {
+test("fetchMistralUsage maps a rejected key and no cookie to auth-expired", async () => {
   await clearSessions();
   const mockFetch: typeof fetch = async () => new Response(null, { status: 403 });
   const snapshot = await fetchMistral({ apiKey: SENTINEL_KEY, fetchImpl: mockFetch });
   assert.deepEqual(snapshot.windows, []);
-  assert.equal(snapshot.error, "HTTP 403");
+  assert.equal(snapshot.error, "auth-expired");
 });
 
 test("fetchMistralUsage treats a login redirect as an expired session", async () => {
@@ -314,7 +316,7 @@ test("fetchMistralUsage treats a login redirect as an expired session", async ()
     });
   const snapshot = await fetchMistral({ fetchImpl: mockFetch });
   assert.deepEqual(snapshot.windows, []);
-  assert.equal(snapshot.error, "HTTP 401");
+  assert.equal(snapshot.error, "auth-expired");
 });
 
 test("fetchMistralUsage reports an invalid response for a challenge page", async () => {
