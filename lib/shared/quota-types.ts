@@ -32,6 +32,25 @@ export interface QuotaResetCredits {
   nextExpiresAt?: string;
 }
 
+/**
+ * Machine-readable failure reason shared by every adapter. HTTP statuses other
+ * than 401/403 keep their status so consumers can tell an outage from bad auth.
+ */
+export type QuotaErrorCode =
+  | "no-auth"
+  | "auth-expired"
+  | "invalid-response"
+  | "timeout"
+  | "unavailable"
+  | "response-too-large"
+  | "allowance-not-exposed"
+  | "no-active-plan"
+  | "codex-cli-not-found"
+  | "gemini-oauth-creds-corrupt"
+  | "gemini-oauth-creds-permission"
+  | "team-scope-requires-organization-and-project"
+  | `HTTP ${number}`;
+
 export interface QuotaSnapshot {
   provider: string;
   windows: QuotaWindow[];
@@ -39,6 +58,7 @@ export interface QuotaSnapshot {
   resetCredits?: QuotaResetCredits;
   /** Plan name the provider reported, when it states one. */
   plan?: string;
+  /** Canonical values are `QuotaErrorCode`; kept as string for consumer compatibility. */
   error?: string;
   fetchedAt: number;
 }
@@ -61,4 +81,5 @@ export interface QuotaFetchOptions {
   vibeKeyringApiKey?: () => Promise<string | undefined>;
 }
 
+/** @deprecated Consumers should map labels from the window `slot` instead. */
 export type CursorLabelStyle = "footer" | "agentq";
