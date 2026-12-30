@@ -32,7 +32,11 @@ normalized shape stays the seam every consumer depends on.
 
 ## Roadmap
 
-1. **Pace-ready windows** — done: `kind` / `windowMinutes` on windows, `paceOf()`.
+1. **Pace-ready windows** — `kind` / `windowMinutes` and `paceOf()` exist. Windows whose
+   provider reports a cadence populate them (Claude, Codex, dl, Vercel, z.ai, Mistral,
+   Cursor, CommandCode, Openference, Cline, Grok, Kimi, OpenCode Go); providers that
+   report no window length (Copilot, Gemini, Synthetic, Umans) leave `windowMinutes`
+   unset, so `paceOf()` returns `undefined` for them.
 2. **Header-derived Claude** — done here (parser); wiring in the footer still
    needs an empirical check that pi's Anthropic transport actually carries the
    unified headers.

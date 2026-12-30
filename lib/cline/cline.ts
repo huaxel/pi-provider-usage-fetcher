@@ -2,6 +2,7 @@ import { authCredential, resolveAuthValue } from "../auth/auth.ts";
 import { clampPercent, formatResetTime, safeError } from "../shared/format.ts";
 import { fetchJson } from "../shared/http.ts";
 import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
+import { kindForWindowMinutes } from "../shared/windows.ts";
 
 export interface ClineUsageItem {
   createdAt?: string;
@@ -48,7 +49,16 @@ function clineWindow(
 
   const usedPercent = limitUnits > 0 ? clampPercent((usedUnits / limitUnits) * 100) : 0;
   const resetAt = oldest === undefined ? undefined : new Date(oldest + durationMs);
-  return { label, usedPercent, resetsIn: resetAt ? formatResetTime(resetAt) : undefined };
+  const windowMinutes = durationMs / 60_000;
+  const kind = kindForWindowMinutes(windowMinutes);
+  return {
+    label,
+    usedPercent,
+    windowMinutes,
+    ...(kind ? { kind } : {}),
+    resetsIn: resetAt ? formatResetTime(resetAt) : undefined,
+    ...(resetAt ? { resetsAt: resetAt.toISOString() } : {}),
+  };
 }
 
 export async function fetchClineUsage(

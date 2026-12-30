@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 import { authCredential, resolveAuthValue } from "../auth/auth.ts";
 import { clampPercent, formatResetTime, safeError } from "../shared/format.ts";
 import { fetchJson } from "../shared/http.ts";
+import { finiteNumber, parseDateString } from "../shared/parse.ts";
+import { kindForWindowMinutes } from "../shared/windows.ts";
 import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
 
 export const GROK_CREDITS_ENDPOINT = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";
@@ -72,16 +74,6 @@ function grokToken(apiKey?: string): string | undefined {
   );
 }
 
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function parseDate(value: unknown): Date | undefined {
-  if (typeof value !== "string") return undefined;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date : undefined;
-}
-
 function windowLabel(start: Date | undefined, end: Date | undefined): string {
   if (!start || !end || end <= start) return "Credits";
   const days = (end.getTime() - start.getTime()) / 86_400_000;
@@ -118,17 +110,23 @@ export async function fetchGrokUsage(options: QuotaFetchOptions = {}): Promise<Q
     if (usedPercent === undefined) throw new Error("invalid-response");
 
     const period = config.currentPeriod;
-    const currentPeriodEnd = parseDate(period?.end);
-    const end = currentPeriodEnd ?? parseDate(config.billingPeriodEnd);
+    const currentPeriodEnd = parseDateString(period?.end);
+    const end = currentPeriodEnd ?? parseDateString(config.billingPeriodEnd);
     // Do not combine a start from the current-period object with a fallback end
     // from another period; duration is used only to label the quota window.
     const start = currentPeriodEnd
-      ? parseDate(period?.start)
-      : parseDate(config.billingPeriodStart);
+      ? parseDateString(period?.start)
+      : parseDateString(config.billingPeriodStart);
     const resetDate = end && end.getTime() > Date.now() ? end : undefined;
+    const windowMinutes = start && end && end > start
+      ? (end.getTime() - start.getTime()) / 60_000
+      : undefined;
+    const kind = kindForWindowMinutes(windowMinutes);
     const window: QuotaWindow = {
       label: windowLabel(start, end),
       usedPercent: clampPercent(usedPercent),
+      ...(windowMinutes !== undefined ? { windowMinutes } : {}),
+      ...(kind ? { kind } : {}),
       ...(resetDate
         ? { resetsAt: resetDate.toISOString(), resetsIn: formatResetTime(resetDate) }
         : {}),

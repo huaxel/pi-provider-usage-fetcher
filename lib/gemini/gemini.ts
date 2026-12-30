@@ -68,18 +68,24 @@ export async function fetchGeminiUsage(options: QuotaFetchOptions = {}): Promise
       }
     }
 
+    const resetFields = (raw: string | undefined): { resetsIn?: string; resetsAt?: string } => {
+      if (!raw) return {};
+      const date = new Date(raw);
+      if (!Number.isFinite(date.getTime())) return {};
+      return { resetsIn: formatResetTime(date), resetsAt: date.toISOString() };
+    };
     if (hasProModel) {
       windows.push({
         label: "Pro",
         usedPercent: clampPercent((1 - proMin) * 100),
-        resetsIn: proReset ? formatResetTime(new Date(proReset)) : undefined,
+        ...resetFields(proReset),
       });
     }
     if (hasFlashModel) {
       windows.push({
         label: "Flash",
         usedPercent: clampPercent((1 - flashMin) * 100),
-        resetsIn: flashReset ? formatResetTime(new Date(flashReset)) : undefined,
+        ...resetFields(flashReset),
       });
     }
 
