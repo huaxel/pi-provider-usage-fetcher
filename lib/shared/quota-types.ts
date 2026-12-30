@@ -46,6 +46,7 @@ export type QuotaErrorCode =
   | "allowance-not-exposed"
   | "no-active-plan"
   | "codex-cli-not-found"
+  | "antigravity-cli-not-found"
   | "gemini-oauth-creds-corrupt"
   | "gemini-oauth-creds-permission"
   | "team-scope-requires-organization-and-project"

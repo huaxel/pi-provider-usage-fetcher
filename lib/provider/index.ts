@@ -16,3 +16,7 @@ export * from "../grok/grok.ts";
 export * from "../mistral/mistral.ts";
 export * from "../dl/dl.ts";
 export * from "../vercel/vercel.ts";
+export * from "../antigravity/antigravity.ts";
+export * from "../fireworks/fireworks.ts";
+export * from "../opendesign/opendesign.ts";
+export * from "../routerplus/routerplus.ts";

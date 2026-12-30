@@ -51,6 +51,11 @@ test("detectProvider maps aliases and canonical names", () => {
   assert.equal(detectProvider("directionallylocal"), "dl");
   assert.equal(detectProvider("vercel-ai-gateway"), "vercel-ai-gateway");
   assert.equal(detectProvider("vercel"), "vercel-ai-gateway");
+  assert.equal(detectProvider("antigravity"), "antigravity");
+  assert.equal(detectProvider("google-antigravity"), "antigravity");
+  assert.equal(detectProvider("fireworks"), "fireworks");
+  assert.equal(detectProvider("opendesign"), "opendesign");
+  assert.equal(detectProvider("routerplus"), "routerplus");
   assert.equal(detectProvider("unknown-provider"), null);
   assert.equal(detectProvider(""), null);
 });

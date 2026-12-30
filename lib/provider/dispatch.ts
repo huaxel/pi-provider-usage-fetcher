@@ -17,6 +17,10 @@ import { fetchOpenferenceUsage } from "../openference/openference.ts";
 import { fetchOpencodeGoUsage } from "../opencode-go/opencode-go.ts";
 import { fetchDlUsage } from "../dl/dl.ts";
 import { fetchVercelGatewayUsage } from "../vercel/vercel.ts";
+import { fetchAntigravityUsage } from "../antigravity/antigravity.ts";
+import { fetchFireworksUsage } from "../fireworks/fireworks.ts";
+import { fetchOpenDesignUsage } from "../opendesign/opendesign.ts";
+import { fetchRouterPlusUsage } from "../routerplus/routerplus.ts";
 import { safeError } from "../shared/format.ts";
 
 export const PROVIDER_MAP: Record<string, string> = {
@@ -57,6 +61,15 @@ export const PROVIDER_MAP: Record<string, string> = {
   "vercel-ai-gateway": "vercel-ai-gateway",
   "vercel-gateway": "vercel-ai-gateway",
   vercel: "vercel-ai-gateway",
+  antigravity: "antigravity",
+  "google-antigravity": "antigravity",
+  agy: "antigravity",
+  fireworks: "fireworks",
+  "fireworks-ai": "fireworks",
+  opendesign: "opendesign",
+  "open-design": "opendesign",
+  routerplus: "routerplus",
+  "router-plus": "routerplus",
 };
 
 export function detectProvider(providerId: string): string | null {
@@ -84,6 +97,10 @@ const PROVIDER_NAMES: Record<string, string> = {
   openference: "Openference",
   dl: "dl",
   "vercel-ai-gateway": "vercel-ai-gateway",
+  antigravity: "antigravity",
+  fireworks: "fireworks",
+  opendesign: "opendesign",
+  routerplus: "routerplus",
 };
 
 export type ProviderFetcher = (options?: QuotaFetchOptions) => Promise<QuotaSnapshot>;
@@ -106,6 +123,10 @@ export const PROVIDER_FETCHERS: Record<string, ProviderFetcher> = {
   openference: (options) => fetchOpenferenceUsage(options?.apiKey, options),
   dl: (options) => fetchDlUsage(options),
   "vercel-ai-gateway": (options) => fetchVercelGatewayUsage(options),
+  antigravity: (options) => fetchAntigravityUsage(options),
+  fireworks: (options) => fetchFireworksUsage(options),
+  opendesign: (options) => fetchOpenDesignUsage(options),
+  routerplus: (options) => fetchRouterPlusUsage(options),
 };
 
 export async function fetchProviderUsage(

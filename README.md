@@ -21,6 +21,10 @@ Despite the name (historical), this package covers more than OpenCode Go:
 | **Cursor** | `quota-sessions.json`, env, CodexBar, Cursor app DB | `cursor.com/api/usage-summary` |
 | **CommandCode** | Bearer token (`COMMAND_CODE_API_KEY`, `auth.json`, `~/.commandcode/auth.json`), then cookie fallback (`quota-sessions.json`, env, CodexBar) | `api.commandcode.ai/alpha/billing/*`, fallback `api.commandcode.ai/internal/billing/*` |
 | **Openference** | API key from caller, `OPENFERENCE_API_KEY`, or `auth.json` | `GET https://openference.com/api/user/me` |
+| **OpenDesign** | `OPENDESIGN_SESSION_COOKIE`, `OPENDESIGN_QUOTA_COOKIE`, or `quota-sessions.json` (`opendesign`) | OpenDesign workspace dashboard (`workspaces/current` and `billing/snapshot`) |
+| **RouterPlus** | `ROUTERPLUS_API_KEY` or `auth.json` (`routerplus`), plus management key / pass config / session cookie | `GET /v1/usage`, `/v1/activity`, and console pass page |
+| **Fireworks** | `FIREWORKS_API_KEY`, `auth.json` (`fireworks`), or the Nexus CLI keychain | `GET /verifyApiKey` and `nexusPlanUsage` on the Fireworks gateway |
+| **Antigravity** | Local `agy` CLI login | `agy --output-format json -p /usage` |
 
 Legacy OpenCode Go dashboard cookie scraping remains as a fallback when no API key is configured.
 
