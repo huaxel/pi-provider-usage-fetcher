@@ -58,7 +58,10 @@ export function authCredential(...keys: string[]): string | undefined {
       continue;
     }
     if (entry && typeof entry === "object") {
-      for (const field of ["access", "key", "token", "refresh", "cookie"]) {
+      // Only fields that can be sent as a bearer/API credential. `refresh` and
+      // `cookie` are long-lived or wrong-scheme values; returning them here
+      // would put a refresh token on the wire as `Authorization: Bearer`.
+      for (const field of ["access", "key", "token"]) {
         const value = resolveAuthValue((entry as JsonObject)[field]);
         if (value) return value;
       }

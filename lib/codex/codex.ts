@@ -8,15 +8,29 @@ import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/qu
 import { kindForWindowMinutes, labelForWindowMinutes } from "../shared/windows.ts";
 
 export async function fetchCodexUsage(options: QuotaFetchOptions = {}): Promise<QuotaSnapshot> {
-  let token = options.apiKey || authCredential("openai-codex");
-  let accountId = (loadAuthJson() as Record<string, any>)["openai-codex"]?.accountId;
+  // Resolve the token and its account id from the same credential source: a
+  // mismatched pair would send another account's ChatGPT-Account-Id header.
+  let token: string | undefined;
+  let accountId: string | undefined;
+  if (options.apiKey) {
+    token = options.apiKey;
+  } else {
+    token = authCredential("openai-codex");
+    if (token) {
+      const block = (loadAuthJson() as Record<string, any>)["openai-codex"];
+      if (typeof block?.accountId === "string" && block.accountId.trim()) {
+        accountId = block.accountId.trim();
+      }
+    }
+  }
 
   if (!token) {
     const codexPath = join(process.env.CODEX_HOME || join(homedir(), ".codex"), "auth.json");
     try {
       const data = JSON.parse(readFileSync(codexPath, "utf-8"));
       token = data.OPENAI_API_KEY || data.tokens?.access_token;
-      accountId ||= data.tokens?.account_id;
+      const fromFile = data.tokens?.account_id;
+      if (typeof fromFile === "string" && fromFile.trim()) accountId = fromFile.trim();
     } catch {
       // No Codex credential.
     }

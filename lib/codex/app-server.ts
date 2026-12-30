@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface, type Interface } from "node:readline";
 
 import { formatResetTime, safeError } from "../shared/format.ts";
+import { finiteNumber } from "../shared/parse.ts";
 import type { QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
 import { kindForWindowMinutes, labelForWindowMinutes } from "../shared/windows.ts";
 
@@ -51,10 +52,6 @@ interface AppServerRateLimitsRead {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 /** One window as the app-server reports it, or nothing when it is absent. */
@@ -187,12 +184,16 @@ export class CodexAppServer {
   }
 
   private handleLine(line: string): void {
-    let message: Record<string, unknown>;
+    let message: unknown;
     try {
       message = JSON.parse(line);
     } catch {
       return; // The protocol is line-delimited JSON; anything else is noise.
     }
+    // JSON `null`, arrays, strings and numbers parse successfully but are not
+    // protocol messages; reading `.id` off them would throw out of the readline
+    // listener and crash the host process.
+    if (!isRecord(message)) return;
     const id = finiteNumber(message.id);
     if (id === undefined) return;
     const pending = this.pending.get(id);
@@ -250,7 +251,9 @@ export async function fetchCodexUsageFromAppServer(
     const code = (error as NodeJS.ErrnoException)?.code;
     const reason = code === "ENOENT" || /spawn .*ENOENT/i.test(message) || /ENOENT/.test(message)
       ? "codex-cli-not-found"
-      : safeError(error);
+      : /^timeout waiting for /.test(message)
+        ? "timeout"
+        : safeError(error);
     return { provider: "Codex", windows: [], error: reason, fetchedAt: Date.now() };
   } finally {
     client.stop();

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
+  authCredential,
   detectProvider,
   fetchProviderUsage,
   fetchAllProviderUsage,
@@ -408,6 +412,88 @@ test("fetchOpencodeGoUsage parses usage API response", async () => {
   assert.equal(snapshot.windows[1]!.usedPercent, 20);
   assert.equal(snapshot.windows[2]!.label, "Month");
   assert.equal(snapshot.windows[2]!.usedPercent, 10);
+});
+
+test("fetchCodexUsage pairs the token and account id from one source", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-auth-"));
+  const savedDir = process.env.PI_CODING_AGENT_DIR;
+  const savedHome = process.env.CODEX_HOME;
+  try {
+    process.env.PI_CODING_AGENT_DIR = dir;
+    process.env.CODEX_HOME = join(dir, "codex");
+    mkdirSync(join(dir, "codex"), { recursive: true });
+    writeFileSync(
+      join(dir, "auth.json"),
+      JSON.stringify({ "openai-codex": { accountId: "acct-from-auth" } }),
+      "utf-8",
+    );
+    writeFileSync(
+      join(dir, "codex", "auth.json"),
+      JSON.stringify({ tokens: { access_token: "tok-from-file", account_id: "acct-from-file" } }),
+      "utf-8",
+    );
+
+    let seen: Record<string, string> = {};
+    const capture: typeof fetch = async (_input, init) => {
+      seen = init?.headers as Record<string, string>;
+      return Response.json({ rate_limit: {} });
+    };
+
+    await fetchCodexUsage({ fetchImpl: capture });
+    assert.equal(seen["ChatGPT-Account-Id"], "acct-from-file");
+
+    await fetchCodexUsage({ apiKey: "explicit-token", fetchImpl: capture });
+    assert.equal(seen["ChatGPT-Account-Id"], undefined);
+  } finally {
+    if (savedDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = savedDir;
+    if (savedHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = savedHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("authCredential does not return refresh or cookie values", () => {
+  const dir = mkdtempSync(join(tmpdir(), "auth-fields-"));
+  const savedDir = process.env.PI_CODING_AGENT_DIR;
+  try {
+    process.env.PI_CODING_AGENT_DIR = dir;
+    writeFileSync(
+      join(dir, "auth.json"),
+      JSON.stringify({ example: { refresh: "rt-secret", cookie: "session=abc" } }),
+      "utf-8",
+    );
+    assert.equal(authCredential("example"), undefined);
+  } finally {
+    if (savedDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = savedDir;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fetchOpencodeGoUsage accepts OPENCODE_GO_KEY and surfaces API errors", async () => {
+  const savedGo = process.env.OPENCODE_GO_KEY;
+  const savedApi = process.env.OPENCODE_API_KEY;
+  delete process.env.OPENCODE_API_KEY;
+  process.env.OPENCODE_GO_KEY = "sk-go";
+  try {
+    const ok = await fetchOpencodeGoUsage({
+      fetchImpl: async () => Response.json({ usage: { rolling: { percent: 12 } } }),
+    });
+    assert.equal(ok.windows[0]?.usedPercent, 12);
+
+    const rejected = await fetchOpencodeGoUsage({
+      apiKey: "sk-bad",
+      fetchImpl: async () => new Response("", { status: 401 }),
+    });
+    assert.equal(rejected.error, "auth-expired");
+    assert.deepEqual(rejected.windows, []);
+  } finally {
+    if (savedGo === undefined) delete process.env.OPENCODE_GO_KEY;
+    else process.env.OPENCODE_GO_KEY = savedGo;
+    if (savedApi === undefined) delete process.env.OPENCODE_API_KEY;
+    else process.env.OPENCODE_API_KEY = savedApi;
+  }
 });
 
 test("fetchAllProviderUsage collects providers and omits unknown aliases", async () => {

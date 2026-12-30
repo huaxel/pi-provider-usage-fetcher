@@ -130,6 +130,73 @@ test("fetchCodexUsageFromAppServer reports a missing CLI instead of throwing", a
   assert.equal(snapshot.error, "codex-cli-not-found");
 });
 
+test("fetchCodexUsageFromAppServer ignores non-object JSON lines", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-app-server-"));
+  try {
+    const noisyScript = `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  // A stray JSON null/array/number/string is valid JSON but not a protocol message.
+  process.stdout.write("null\\n");
+  process.stdout.write("[1,2]\\n");
+  process.stdout.write("42\\n");
+  let message;
+  try { message = JSON.parse(line); } catch { return; }
+  if (!message || typeof message !== "object" || message.id === undefined) return;
+  const reply = (result) => process.stdout.write(JSON.stringify({ id: message.id, result }) + "\\n");
+  if (message.method === "initialize") return reply({});
+  if (message.method === "account/rateLimits/read") return reply(${JSON.stringify(RATE_LIMITS)});
+  reply({});
+});
+`;
+    const binary = writeStubBinary(dir, noisyScript);
+    const snapshot = await fetchCodexUsageFromAppServer({ codexBinary: binary, timeoutMs: 5_000 });
+
+    assert.equal(snapshot.error, undefined);
+    assert.equal(snapshot.windows[0]!.usedPercent, 61);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fetchCodexUsageFromAppServer reports a request timeout as timeout", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-app-server-"));
+  try {
+    const silentScript = `
+import { createInterface } from "node:readline";
+createInterface({ input: process.stdin }).on("line", () => {});
+`;
+    const binary = writeStubBinary(dir, silentScript);
+    const snapshot = await fetchCodexUsageFromAppServer({ codexBinary: binary, timeoutMs: 100 });
+    assert.equal(snapshot.error, "timeout");
+    assert.deepEqual(snapshot.windows, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fetchCodexUsageFromAppServer reports a JSON-RPC error as unavailable", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "codex-app-server-"));
+  try {
+    const errorScript = `
+import { createInterface } from "node:readline";
+createInterface({ input: process.stdin }).on("line", (line) => {
+  let message;
+  try { message = JSON.parse(line); } catch { return; }
+  if (!message || typeof message !== "object" || message.id === undefined) return;
+  process.stdout.write(JSON.stringify({ id: message.id, error: { message: "nope" } }) + "\\n");
+});
+`;
+    const binary = writeStubBinary(dir, errorScript);
+    const snapshot = await fetchCodexUsageFromAppServer({ codexBinary: binary, timeoutMs: 1_000 });
+    assert.equal(snapshot.error, "unavailable");
+    assert.deepEqual(snapshot.windows, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("fetchProviderUsage only spawns the CLI when the source is asked for", async () => {
   const dir = mkdtempSync(join(tmpdir(), "codex-app-server-"));
   try {
