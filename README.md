@@ -92,7 +92,8 @@ import { fetchOpenferenceUsage } from "@juanbenjumea/pi-provider-usage-fetcher/o
 // Footer labels (Plan / Auto / API)
 await fetchCursorUsage();
 
-// agentq labels (total / auto-composer / api-models)
+// agentq labels (total / auto-composer / api-models) — deprecated:
+// map labels from each window's stable `slot` (primary/secondary/tertiary) instead.
 await fetchCursorUsage({ labelStyle: "agentq" });
 
 await fetchCommandCodeUsage();

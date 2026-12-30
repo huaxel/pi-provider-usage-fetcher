@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -8,6 +8,7 @@ import {
   buildCommandCodeWindows,
   fetchCommandCodeUsage,
   fetchCursorUsage,
+  fetchProviderUsage,
   parseCommandCodeCredits,
   parseCommandCodeSubscription,
   resolveCommandCodeCookieHeader,
@@ -47,7 +48,15 @@ test("parseCursorUsageSummary keeps fractional percent units", () => {
     },
   });
   assert.equal(windows[0]!.label, "Plan");
+  assert.equal(windows[0]!.slot, "primary");
+  assert.equal(windows[1]!.slot, "secondary");
+  assert.equal(windows[2]!.slot, "tertiary");
   assert.equal(windows[0]!.usedPercent, 0.40625);
+});
+
+test("parseCursorUsageSummary omits the plan window when no data is present", () => {
+  assert.deepEqual(parseCursorUsageSummary({}), []);
+  assert.deepEqual(parseCursorUsageSummary({ individualUsage: { plan: {} } }), []);
 });
 
 test("parseCursorUsageSummary supports agentq labels", () => {
@@ -60,6 +69,11 @@ test("parseCursorUsageSummary supports agentq labels", () => {
   assert.deepEqual(windows.map((w) => w.label), ["total", "auto-composer", "api-models"]);
 });
 
+test("buildCommandCodeWindows omits Month when the plan total is unknown", () => {
+  const credits = parseCommandCodeCredits({ credits: { monthlyCredits: 8.5 } });
+  assert.deepEqual(buildCommandCodeWindows(credits, {}), []);
+});
+
 test("parseCommandCodeCredits reads rolling windows", () => {
   const credits = parseCommandCodeCredits({
     credits: { monthlyCredits: 8.5 },
@@ -69,6 +83,10 @@ test("parseCommandCodeCredits reads rolling windows", () => {
     },
   });
   assert.equal(credits.fiveHour?.usedPercent, 25);
+  assert.equal(credits.fiveHour?.windowMinutes, 300);
+  assert.equal(credits.fiveHour?.kind, "session");
+  assert.equal(credits.weekly?.windowMinutes, 10_080);
+  assert.equal(credits.weekly?.kind, "weekly");
 });
 
 test("resolveCursorCookieHeader prefers quota-sessions.json", async () => {
@@ -82,7 +100,130 @@ test("resolveCursorCookieHeader prefers quota-sessions.json", async () => {
     JSON.stringify({ cursor: { cookie: "WorkosCursorSessionToken=from-auth" } }),
     "utf-8",
   );
-  assert.equal(resolveCursorCookieHeader(), "WorkosCursorSessionToken=from-sessions");
+  assert.equal(await resolveCursorCookieHeader(), "WorkosCursorSessionToken=from-sessions");
+});
+
+test("resolveCursorCookieHeader prefers env over auth.json", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cursor-cookie-"));
+  const savedDir = process.env.PI_CODING_AGENT_DIR;
+  const savedEnv = process.env.CURSOR_COOKIE;
+  try {
+    process.env.PI_CODING_AGENT_DIR = dir;
+    await writeFile(
+      join(dir, "auth.json"),
+      JSON.stringify({ cursor: { cookie: "WorkosCursorSessionToken=from-auth" } }),
+      "utf-8",
+    );
+    process.env.CURSOR_COOKIE = "WorkosCursorSessionToken=from-env";
+    assert.equal(await resolveCursorCookieHeader(), "WorkosCursorSessionToken=from-env");
+  } finally {
+    if (savedDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = savedDir;
+    if (savedEnv === undefined) delete process.env.CURSOR_COOKIE;
+    else process.env.CURSOR_COOKIE = savedEnv;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("fetchProviderUsage threads fetch options to cursor", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cursor-dispatch-"));
+  const savedDir = process.env.PI_CODING_AGENT_DIR;
+  const savedEnv = process.env.CURSOR_COOKIE;
+  try {
+    process.env.PI_CODING_AGENT_DIR = dir;
+    process.env.CURSOR_COOKIE = "WorkosCursorSessionToken=from-env";
+    const snapshot = await fetchProviderUsage("cursor", {
+      timeoutMs: 50,
+      fetchImpl: async () =>
+        Response.json({
+          billingCycleEnd: "2026-06-01T00:00:00.000Z",
+          individualUsage: { plan: { totalPercentUsed: 25 } },
+        }),
+    });
+    assert.equal(snapshot?.windows[0]?.usedPercent, 25);
+  } finally {
+    if (savedDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = savedDir;
+    if (savedEnv === undefined) delete process.env.CURSOR_COOKIE;
+    else process.env.CURSOR_COOKIE = savedEnv;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("resolveCursorCookieHeader reads the desktop app token through sqlite3", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "cursor-sqlite-"));
+  const binDir = join(dir, "bin");
+  const dbDir = join(dir, "config", "Cursor", "User", "globalStorage");
+  const saved = {
+    dir: process.env.PI_CODING_AGENT_DIR,
+    xdg: process.env.XDG_CONFIG_HOME,
+    path: process.env.PATH,
+    cookie: process.env.CURSOR_COOKIE,
+    codexbar: process.env.CODEXBAR_CONFIG,
+  };
+  try {
+    await mkdir(binDir, { recursive: true });
+    await mkdir(dbDir, { recursive: true });
+    await mkdir(join(dir, "agent"), { recursive: true });
+    await writeFile(join(dbDir, "state.vscdb"), "", "utf-8");
+    const payload = Buffer.from(JSON.stringify({
+      sub: "user|abc123",
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    })).toString("base64url");
+    const token = `header.${payload}.signature`;
+    const sqlite = join(binDir, "sqlite3");
+    await writeFile(sqlite, `#!/bin/sh\nprintf '%s' '${token}'\n`, "utf-8");
+    await chmod(sqlite, 0o755);
+
+    process.env.PI_CODING_AGENT_DIR = join(dir, "agent");
+    process.env.XDG_CONFIG_HOME = join(dir, "config");
+    process.env.PATH = `${binDir}:${saved.path ?? ""}`;
+    delete process.env.CURSOR_COOKIE;
+    process.env.CODEXBAR_CONFIG = join(dir, "missing-codexbar.json");
+
+    assert.equal(
+      await resolveCursorCookieHeader(),
+      `WorkosCursorSessionToken=abc123%3A%3A${token}`,
+    );
+  } finally {
+    if (saved.dir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = saved.dir;
+    if (saved.xdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = saved.xdg;
+    if (saved.path === undefined) delete process.env.PATH;
+    else process.env.PATH = saved.path;
+    if (saved.cookie === undefined) delete process.env.CURSOR_COOKIE;
+    else process.env.CURSOR_COOKIE = saved.cookie;
+    if (saved.codexbar === undefined) delete process.env.CODEXBAR_CONFIG;
+    else process.env.CODEXBAR_CONFIG = saved.codexbar;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("fetchCommandCodeUsage reports an empty Bearer response as invalid-response", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "commandcode-empty-"));
+  const savedDir = process.env.PI_CODING_AGENT_DIR;
+  const savedCookie = process.env.COMMANDCODE_COOKIE;
+  const savedCodexBar = process.env.CODEXBAR_CONFIG;
+  try {
+    process.env.PI_CODING_AGENT_DIR = dir;
+    delete process.env.COMMANDCODE_COOKIE;
+    process.env.CODEXBAR_CONFIG = join(dir, "missing-codexbar.json");
+    const snapshot = await fetchCommandCodeUsage({
+      apiKey: "tok",
+      fetchImpl: async () => Response.json({}),
+    });
+    assert.equal(snapshot.error, "invalid-response");
+    assert.deepEqual(snapshot.windows, []);
+  } finally {
+    if (savedDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = savedDir;
+    if (savedCookie === undefined) delete process.env.COMMANDCODE_COOKIE;
+    else process.env.COMMANDCODE_COOKIE = savedCookie;
+    if (savedCodexBar === undefined) delete process.env.CODEXBAR_CONFIG;
+    else process.env.CODEXBAR_CONFIG = savedCodexBar;
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("fetchCommandCodeUsage uses configured session cookie", async () => {

@@ -65,6 +65,27 @@ export function detectProvider(providerId: string): string | null {
   return PROVIDER_MAP[normalized] || PROVIDER_MAP[providerId] || null;
 }
 
+/** Provider names used in snapshots, matching each fetcher's own success shape. */
+const PROVIDER_NAMES: Record<string, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  "opencode-go": "opencode-go",
+  "cline-pass": "ClinePass",
+  umans: "Umans",
+  copilot: "Copilot",
+  gemini: "Gemini",
+  kimi: "Kimi Coding",
+  synthetic: "Synthetic",
+  zai: "z.ai",
+  grok: "Grok",
+  mistral: "Mistral",
+  cursor: "Cursor",
+  commandcode: "CommandCode",
+  openference: "Openference",
+  dl: "dl",
+  "vercel-ai-gateway": "vercel-ai-gateway",
+};
+
 export type ProviderFetcher = (options?: QuotaFetchOptions) => Promise<QuotaSnapshot>;
 
 export const PROVIDER_FETCHERS: Record<string, ProviderFetcher> = {
@@ -80,8 +101,8 @@ export const PROVIDER_FETCHERS: Record<string, ProviderFetcher> = {
   zai: fetchZaiUsage,
   grok: fetchGrokUsage,
   mistral: (options) => fetchMistralUsage(options),
-  cursor: () => fetchCursorUsage(),
-  commandcode: () => fetchCommandCodeUsage(),
+  cursor: (options) => fetchCursorUsage(options),
+  commandcode: (options) => fetchCommandCodeUsage(options),
   openference: (options) => fetchOpenferenceUsage(options?.apiKey, options),
   dl: (options) => fetchDlUsage(options),
   "vercel-ai-gateway": (options) => fetchVercelGatewayUsage(options),
@@ -107,7 +128,7 @@ export async function fetchProviderUsage(
     return await fetcher(options);
   } catch (error) {
     return {
-      provider: canonical,
+      provider: PROVIDER_NAMES[canonical] ?? canonical,
       windows: [],
       error: safeError(error),
       fetchedAt: Date.now(),

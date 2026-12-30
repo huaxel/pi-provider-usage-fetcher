@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -14,18 +14,23 @@ function cursorDbPath(): string {
   return join(base, "Cursor", "User", "globalStorage", "state.vscdb");
 }
 
-function readSqliteValue(dbPath: string, key: string): string | undefined {
-  if (!existsSync(dbPath)) return undefined;
-  try {
-    const value = execFileSync(
+function readSqliteValue(dbPath: string, key: string): Promise<string | undefined> {
+  if (!existsSync(dbPath)) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    execFile(
       "sqlite3",
       [dbPath, `SELECT value FROM ItemTable WHERE key = '${key.replace(/'/g, "''")}' LIMIT 1;`],
-      { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], timeout: 2000 },
-    ).trim();
-    return value || undefined;
-  } catch {
-    return undefined;
-  }
+      { encoding: "utf-8", timeout: 2000 },
+      (error, stdout) => {
+        if (error) {
+          resolve(undefined);
+          return;
+        }
+        const value = stdout.trim();
+        resolve(value || undefined);
+      },
+    );
+  });
 }
 
 function jwtPayload(accessToken: string): Record<string, unknown> | undefined {
@@ -64,9 +69,12 @@ export function cursorCookieFromAccessToken(accessToken: string): string | undef
   return `WorkosCursorSessionToken=${userId}%3A%3A${trimmed}`;
 }
 
-export function resolveCursorCookieHeader(): string | undefined {
+export async function resolveCursorCookieHeader(): Promise<string | undefined> {
   const session = quotaSessionCookie("cursor");
   if (session) return session;
+
+  const env = envCookie("CURSOR_COOKIE");
+  if (env) return env;
 
   const auth = loadAuthJson();
   const entry = authProviderBlock(auth, "cursor");
@@ -75,13 +83,10 @@ export function resolveCursorCookieHeader(): string | undefined {
     if (cookie) return cookie.trim();
   }
 
-  const env = envCookie("CURSOR_COOKIE");
-  if (env) return env;
-
   const codexBar = codexBarProviderCookie("cursor");
   if (codexBar) return codexBar;
 
-  const accessToken = readSqliteValue(cursorDbPath(), "cursorAuth/accessToken");
+  const accessToken = await readSqliteValue(cursorDbPath(), "cursorAuth/accessToken");
   if (accessToken) return cursorCookieFromAccessToken(accessToken);
 
   return undefined;

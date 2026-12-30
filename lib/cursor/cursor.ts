@@ -1,4 +1,4 @@
-import type { CursorLabelStyle, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
+import type { CursorLabelStyle, QuotaFetchOptions, QuotaSnapshot, QuotaWindow } from "../shared/quota-types.ts";
 import { clampPercent, formatResetTime, safeError } from "../shared/format.ts";
 import { resolveCursorCookieHeader } from "./cursor-auth.ts";
 
@@ -76,9 +76,11 @@ export function parseCursorUsageSummary(
   const pooledUsed = summary.teamUsage?.pooled?.used;
   const pooledLimit = summary.teamUsage?.pooled?.limit;
 
-  let planPercent: number;
+  // Absence is not zero: omit the plan window when no percent or ratio can be
+  // derived, rather than reporting a full quota at 0% used.
+  let planPercent: number | undefined;
   if (plan?.totalPercentUsed !== undefined) {
-    planPercent = cursorPercent(plan.totalPercentUsed) ?? 0;
+    planPercent = cursorPercent(plan.totalPercentUsed);
   } else if (autoPercent !== undefined && apiPercent !== undefined) {
     planPercent = clampPercent((autoPercent + apiPercent) / 2);
   } else if (apiPercent !== undefined) {
@@ -91,24 +93,28 @@ export function parseCursorUsageSummary(
     planPercent = clampPercent((overallUsed / overallLimit) * 100);
   } else if (pooledLimit && pooledLimit > 0 && pooledUsed !== undefined) {
     planPercent = clampPercent((pooledUsed / pooledLimit) * 100);
-  } else {
-    planPercent = 0;
   }
 
-  const windows: QuotaWindow[] = [{
-    ...(labelStyle === "agentq" ? { slot: "primary" as const } : {}),
-    label: labels.plan,
-    usedPercent: planPercent,
-    resetsIn,
-    resetsAt,
-    resetDescription,
-  }];
+  const cycle = { windowMinutes: 30 * 24 * 60, kind: "monthly" as const };
+  const windows: QuotaWindow[] = [];
+  if (planPercent !== undefined) {
+    windows.push({
+      slot: "primary",
+      label: labels.plan,
+      usedPercent: planPercent,
+      ...cycle,
+      resetsIn,
+      resetsAt,
+      resetDescription,
+    });
+  }
 
   if (autoPercent !== undefined) {
     windows.push({
-      ...(labelStyle === "agentq" ? { slot: "secondary" as const } : {}),
+      slot: "secondary",
       label: labels.auto,
       usedPercent: autoPercent,
+      ...cycle,
       resetsIn,
       resetsAt,
       resetDescription,
@@ -116,9 +122,10 @@ export function parseCursorUsageSummary(
   }
   if (apiPercent !== undefined) {
     windows.push({
-      ...(labelStyle === "agentq" ? { slot: "tertiary" as const } : {}),
+      slot: "tertiary",
       label: labels.api,
       usedPercent: apiPercent,
+      ...cycle,
       resetsIn,
       resetsAt,
       resetDescription,
@@ -132,6 +139,7 @@ export function parseCursorUsageSummary(
       usedPercent: onDemand.used != null && onDemand.limit
         ? clampPercent((onDemand.used / onDemand.limit) * 100)
         : 0,
+      ...cycle,
       resetsIn,
       resetsAt,
       resetDescription: onDemand.remaining != null
@@ -143,11 +151,16 @@ export function parseCursorUsageSummary(
   return windows;
 }
 
-async function fetchJsonWithCookie(url: string, cookieHeader: string): Promise<unknown> {
+async function fetchJsonWithCookie(
+  url: string,
+  cookieHeader: string,
+  options: QuotaFetchOptions = {},
+): Promise<unknown> {
+  const { timeoutMs = 10_000, fetchImpl = fetch } = options;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, {
+    const response = await fetchImpl(url, {
       headers: {
         Accept: "application/json",
         Cookie: cookieHeader,
@@ -166,14 +179,19 @@ async function fetchJsonWithCookie(url: string, cookieHeader: string): Promise<u
   }
 }
 
-export interface FetchCursorUsageOptions {
+export interface FetchCursorUsageOptions extends QuotaFetchOptions {
+  /**
+   * @deprecated Display labels belong to the consumer. Windows always carry a
+   * stable `slot` (`primary`/`secondary`/`tertiary`) so callers can map their
+   * own labels instead of selecting a UI vocabulary here.
+   */
   labelStyle?: CursorLabelStyle;
 }
 
 export async function fetchCursorUsage(
   options: FetchCursorUsageOptions = {},
 ): Promise<QuotaSnapshot> {
-  const cookieHeader = resolveCursorCookieHeader();
+  const cookieHeader = await resolveCursorCookieHeader();
   if (!cookieHeader) {
     return { provider: "Cursor", windows: [], error: "no-auth", fetchedAt: Date.now() };
   }
@@ -182,6 +200,7 @@ export async function fetchCursorUsage(
     const data = await fetchJsonWithCookie(
       "https://cursor.com/api/usage-summary",
       cookieHeader,
+      options,
     );
     const windows = parseCursorUsageSummary(data as CursorUsageSummary, options.labelStyle);
     return { provider: "Cursor", windows, fetchedAt: Date.now() };
