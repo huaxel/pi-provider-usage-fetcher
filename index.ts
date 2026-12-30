@@ -33,4 +33,5 @@ export * from "./lib/synthetic/synthetic.ts";
 export * from "./lib/zai/zai.ts";
 export * from "./lib/grok/grok.ts";
 export * from "./lib/mistral/mistral.ts";
+export * from "./lib/litellm/litellm.ts";
 export * from "./lib/provider/dispatch.ts";

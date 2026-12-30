@@ -63,7 +63,8 @@
     "./antigravity.ts": "./dist/lib/antigravity/antigravity.js",
     "./fireworks.ts": "./dist/lib/fireworks/fireworks.js",
     "./opendesign.ts": "./dist/lib/opendesign/opendesign.js",
-    "./routerplus.ts": "./dist/lib/routerplus/routerplus.js"
+    "./routerplus.ts": "./dist/lib/routerplus/routerplus.js",
+    "./litellm.ts": "./dist/lib/litellm/litellm.js"
   },
   "files": [
     "dist/",

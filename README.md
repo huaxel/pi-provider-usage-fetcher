@@ -25,6 +25,7 @@ Despite the name (historical), this package covers more than OpenCode Go:
 | **RouterPlus** | `ROUTERPLUS_API_KEY` or `auth.json` (`routerplus`), plus management key / pass config / session cookie | `GET /v1/usage`, `/v1/activity`, and console pass page |
 | **Fireworks** | `FIREWORKS_API_KEY`, `auth.json` (`fireworks`), or the Nexus CLI keychain | `GET /verifyApiKey` and `nexusPlanUsage` on the Fireworks gateway |
 | **Antigravity** | Local `agy` CLI login | `agy --output-format json -p /usage` |
+| **LiteLLM** | `LITELLM_API_KEY`, `auth.json` (`litellm`), explicit apiKey; `LITELLM_BASE_URL` for the proxy root | `GET {base}/key/info` (`spend`, `max_budget`, `budget_duration`, `budget_reset_at`) |
 
 Legacy OpenCode Go dashboard cookie scraping remains as a fallback when no API key is configured.
 

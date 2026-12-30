@@ -14,6 +14,7 @@ import { fetchMistralUsage } from "../mistral/mistral.ts";
 import { fetchCursorUsage } from "../cursor/cursor.ts";
 import { fetchCommandCodeUsage } from "../commandcode/commandcode.ts";
 import { fetchOpenferenceUsage } from "../openference/openference.ts";
+import { fetchLiteLlmUsage } from "../litellm/litellm.ts";
 import { fetchOpencodeGoUsage } from "../opencode-go/opencode-go.ts";
 import { fetchDlUsage } from "../dl/dl.ts";
 import { fetchVercelGatewayUsage } from "../vercel/vercel.ts";
@@ -70,6 +71,8 @@ export const PROVIDER_MAP: Record<string, string> = {
   "open-design": "opendesign",
   routerplus: "routerplus",
   "router-plus": "routerplus",
+  litellm: "litellm",
+  "lite-llm": "litellm",
 };
 
 export function detectProvider(providerId: string): string | null {
@@ -101,6 +104,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   fireworks: "fireworks",
   opendesign: "opendesign",
   routerplus: "routerplus",
+  litellm: "LiteLLM",
 };
 
 export type ProviderFetcher = (options?: QuotaFetchOptions) => Promise<QuotaSnapshot>;
@@ -127,6 +131,7 @@ export const PROVIDER_FETCHERS: Record<string, ProviderFetcher> = {
   fireworks: (options) => fetchFireworksUsage(options),
   opendesign: (options) => fetchOpenDesignUsage(options),
   routerplus: (options) => fetchRouterPlusUsage(options),
+  litellm: (options) => fetchLiteLlmUsage(options),
 };
 
 export async function fetchProviderUsage(
