@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -30,6 +30,10 @@ const ISOLATED_ENV = {
   ROUTERPLUS_MANAGEMENT_KEY_FILE: "/nonexistent",
   ROUTERPLUS_PASS_CONFIG_FILE: "/nonexistent",
 };
+
+const MAX_PASS_PAGE = `<html data-auth="in"><h2>RouterPlus Pass Max</h2>
+    <div class="ps-used">$9.96 <small>of $1,741.27 used</small></div>
+    <div class="ps-facts"><span>Includes $241.26 carried over</span><span>Renews February 1 for $50</span></div></html>`;
 
 const PASS_PAYLOAD = {
   balance_usd: 0,
@@ -93,7 +97,18 @@ test("parseRouterPlusPassPage reads the console pass page", () => {
     planName: "Pass Plus",
     usedUsd: 14.06,
     allowanceUsd: 312,
+    renewalDay: 26,
     renews: "January 26 for $10",
+  });
+  // The real card groups thousands once the pass carries credit over, so the
+  // allowance has to survive a comma.
+  assert.deepEqual(parseRouterPlusPassPage(MAX_PASS_PAGE), {
+    planName: "Pass Max",
+    usedUsd: 9.96,
+    allowanceUsd: 1741.27,
+    carriedOverUsd: 241.26,
+    renewalDay: 1,
+    renews: "February 1 for $50",
   });
   assert.equal(parseRouterPlusPassPage('<html data-auth="out"></html>'), undefined);
 
@@ -235,6 +250,47 @@ test("fetchRouterPlusUsage fetches usage and falls back to the pass page", async
     });
     assert.deepEqual(urls, [`${ROUTERPLUS_DEFAULT_BASE_URL}/usage`, ROUTERPLUS_CONSOLE_PASS_URL]);
     assert.equal(snapshot.plan, "Pass Plus · $14.06 of $312 · renews January 26 for $10");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("fetchRouterPlusUsage prefers the console page over estimates and config", async () => {
+  resetRouterPlusUsageState();
+  const dir = mkdtempSync(join(tmpdir(), "routerplus-console-"));
+  try {
+    mkdirSync(join(dir, ".config", "routerplus"), { recursive: true });
+    writeFileSync(
+      join(dir, ".config", "routerplus", "pass.json"),
+      JSON.stringify({ renewalDay: 26, allowanceUsd: 312, planName: "Pass Plus" }),
+    );
+    const env = {
+      ...ISOLATED_ENV,
+      HOME: dir,
+      ROUTERPLUS_PASS_CONFIG_FILE: "",
+      ROUTERPLUS_API_KEY: "rpa_test",
+      ROUTERPLUS_MANAGEMENT_KEY: "tm_mk_test",
+      ROUTERPLUS_SESSION_COOKIE: "session=pass",
+    };
+    const urls: string[] = [];
+    const now = Date.parse("2027-01-02T18:30:00Z");
+    const snapshot = await fetchRouterPlusUsage({
+      env,
+      now: () => now,
+      fetchImpl: async (input) => {
+        const url = String(input);
+        urls.push(url);
+        if (url === `${ROUTERPLUS_DEFAULT_BASE_URL}/usage`) return Response.json(PASS_PAYLOAD);
+        if (url === ROUTERPLUS_CONSOLE_PASS_URL) return new Response(MAX_PASS_PAGE, { status: 200 });
+        throw new Error(`unexpected url: ${url}`);
+      },
+    });
+    // The console answered, so neither the token-priced estimate nor the stale
+    // local pass config is consulted.
+    assert.deepEqual(urls, [`${ROUTERPLUS_DEFAULT_BASE_URL}/usage`, ROUTERPLUS_CONSOLE_PASS_URL]);
+    assert.equal(snapshot.plan, "Pass Max · $9.96 of $1,741.27 · renews February 1 for $50");
+    assert.equal(snapshot.windows[0]!.label, "Pass $9.96");
+    assert.equal(snapshot.windows[0]!.resetsAt, "2027-02-01T00:00:00.000Z");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

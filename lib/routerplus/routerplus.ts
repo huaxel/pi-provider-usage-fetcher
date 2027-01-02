@@ -54,6 +54,10 @@ export interface RouterPlusPassUsage {
   planName: string;
   usedUsd: number;
   allowanceUsd: number;
+  /** Credit the console says the cycle carried in, already part of the allowance. */
+  carriedOverUsd?: number;
+  /** Renewal day-of-month the console prints, e.g. 1 for "Renews February 1". */
+  renewalDay?: number;
   renews?: string;
   period?: RouterPlusPassPeriod;
 }
@@ -365,6 +369,14 @@ function formatCountdown(fromMs: number, toMs: number): string {
   return rem > 0 ? `${days}d${rem}h` : `${days}d`;
 }
 
+/** Money as the console prints it: "$9.96", "$1,741.27", "$312". */
+function formatUsd(value: number): string {
+  return `$${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.replace(
+    /\.00$/,
+    "",
+  );
+}
+
 function formatRenewalDate(date: Date): string {
   return date.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 }
@@ -373,20 +385,52 @@ function isoDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
+const MONTH_NAMES = [
+  "january", "february", "march", "april", "may", "june",
+  "july", "august", "september", "october", "november", "december",
+];
+
+/** Console money such as "$1,741.27" or "$312". */
+function parseConsoleUsd(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const value = Number(raw.replace(/,/g, ""));
+  return Number.isFinite(value) ? value : undefined;
+}
+
+/** Day-of-month from a console renewal label such as "February 1 for $50". */
+function renewalDayFromLabel(label: string): number | undefined {
+  const match = label.match(/([A-Za-z]+)\s+(\d{1,2})(?!\d)/);
+  if (!match) return undefined;
+  if (MONTH_NAMES.indexOf(match[1]!.toLowerCase()) < 0) return undefined;
+  const day = Number(match[2]);
+  return Number.isInteger(day) && day >= 1 && day <= 31 ? day : undefined;
+}
+
 /** Parse the server-rendered /console/pass page into the exact pass usage. */
 export function parseRouterPlusPassPage(html: string): RouterPlusPassUsage | undefined {
   if (!html || /data-auth="out"/.test(html)) return undefined;
+  // Used and allowance both carry thousands separators once they pass $999, so
+  // the numbers must be read with commas rather than as bare decimals.
   const used = html.match(
-    /<h2>([^<]+)<\/h2>\s*<div class="ps-used">\s*\$([0-9.]+)\s*<small>of \$([0-9.]+) used<\/small>/,
+    /<h2>([^<]+)<\/h2>\s*<div class="ps-used">\s*\$([0-9.,]+)\s*<small>of \$([0-9.,]+) used<\/small>/,
   );
   if (!used) return undefined;
-  const planName = used[1].trim().replace(/^RouterPlus\s+/i, "");
-  const usedUsd = Number(used[2]);
-  const allowanceUsd = Number(used[3]);
-  if (!Number.isFinite(usedUsd) || !Number.isFinite(allowanceUsd) || allowanceUsd <= 0) return undefined;
-  const renewsMatch = html.match(/<div class="ps-facts">[\s\S]*?<span>Renews ([^<]+)<\/span>/);
-  const renews = renewsMatch ? renewsMatch[1].trim() : undefined;
-  return { planName, usedUsd, allowanceUsd, ...(renews ? { renews } : {}) };
+  const planName = used[1]!.trim().replace(/^RouterPlus\s+/i, "");
+  const usedUsd = parseConsoleUsd(used[2]);
+  const allowanceUsd = parseConsoleUsd(used[3]);
+  if (usedUsd === undefined || allowanceUsd === undefined || allowanceUsd <= 0) return undefined;
+  const facts = html.match(/<div class="ps-facts">([\s\S]*?)<\/div>/)?.[1] ?? "";
+  const carriedOverUsd = parseConsoleUsd(facts.match(/Includes \$([0-9.,]+) carried over/)?.[1]);
+  const renews = facts.match(/<span>Renews ([^<]+)<\/span>/)?.[1].trim();
+  const renewalDay = renews ? renewalDayFromLabel(renews) : undefined;
+  return {
+    planName,
+    usedUsd,
+    allowanceUsd,
+    ...(carriedOverUsd !== undefined ? { carriedOverUsd } : {}),
+    ...(renewalDay !== undefined ? { renewalDay } : {}),
+    ...(renews ? { renews } : {}),
+  };
 }
 
 function passPlanByName(name: string): PassPlan | undefined {
@@ -486,8 +530,8 @@ export function parseRouterPlusUsage(
       });
     }
     const plan = passPage
-      ? `${planName} · $${passSpent.toFixed(2)} of $${allowanceUsd}${passPage.renews ? ` · renews ${passPage.renews}` : ""}`
-      : `${planName} · $${passSpent.toFixed(2)} of $${allowanceUsd} (recent ${attempts.length})`;
+      ? `${planName} · ${formatUsd(passSpent)} of ${formatUsd(allowanceUsd)}${passPage.renews ? ` · renews ${passPage.renews}` : ""}`
+      : `${planName} · ${formatUsd(passSpent)} of ${formatUsd(allowanceUsd)} (recent ${attempts.length})`;
     return { provider: ROUTERPLUS_PROVIDER, windows, plan, fetchedAt };
   }
 
@@ -686,11 +730,18 @@ export async function fetchRouterPlusUsage(
     }
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const raw: unknown = JSON.parse(text);
+    // The console page is the provider's own billing display: it reports the
+    // billed spend, the plan and the carryover the account actually has, so it
+    // outranks both the token-priced estimate and any local pass config. The
+    // activity estimate is only the fallback when no console session exists.
     const passPage = hasPassAttempts(raw)
-      ? (await fetchRouterPlusActivityPassUsage({ ...options, env, fetchImpl })) ??
-        (await fetchRouterPlusPassUsage({ ...options, env, fetchImpl }))
+      ? (await fetchRouterPlusPassUsage({ ...options, env, fetchImpl })) ??
+        (await fetchRouterPlusActivityPassUsage({ ...options, env, fetchImpl }))
       : undefined;
-    const renewalDay = passPage?.period?.renewalDay ?? resolveRouterPlusPassConfig(env).renewalDay;
+    const renewalDay =
+      passPage?.period?.renewalDay ??
+      passPage?.renewalDay ??
+      resolveRouterPlusPassConfig(env).renewalDay;
     return parseRouterPlusUsage(raw, fetchedAt, {
       env,
       observed: { maxRpm: maxRemainingRpm, maxTpm: maxRemainingTpm },
