@@ -42,11 +42,20 @@ export interface RouterPlusHeaderState {
   observedAt: number;
 }
 
+/** Current monthly pass cycle: RouterPlus bills from the day the pass started. */
+export interface RouterPlusPassPeriod {
+  startMs: number;
+  endMs: number;
+  /** Renewal day-of-month the period came from, when known. */
+  renewalDay?: number;
+}
+
 export interface RouterPlusPassUsage {
   planName: string;
   usedUsd: number;
   allowanceUsd: number;
   renews?: string;
+  period?: RouterPlusPassPeriod;
 }
 
 export interface RouterPlusPassConfig {
@@ -67,6 +76,8 @@ export interface ParseRouterPlusUsageOptions {
   observed?: { maxRpm: number; maxTpm: number };
   headers?: RouterPlusHeaderState;
   passPage?: RouterPlusPassUsage;
+  /** Billing cycle the pass spend was measured over; gives the pass window its timing. */
+  passPeriod?: RouterPlusPassPeriod;
 }
 
 let lastHeaders: RouterPlusHeaderState | undefined;
@@ -326,6 +337,34 @@ export function nextRenewalDate(nowMs: number, renewalDay?: number): Date | unde
   );
 }
 
+/**
+ * The current pass cycle. The console reports a monthly pass ("Renews
+ * February 1"), so the cycle is the calendar month; `renewalDay` exists for
+ * accounts whose renewal lands on another day.
+ */
+export function passPeriodFor(nowMs: number, renewalDay?: number): RouterPlusPassPeriod {
+  const start = passPeriodStart(nowMs, renewalDay);
+  const end =
+    nextRenewalDate(nowMs, renewalDay) ??
+    new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, start.getUTCDate()));
+  return { startMs: start.getTime(), endMs: end.getTime(), ...(renewalDay ? { renewalDay } : {}) };
+}
+
+/** Countdown such as "30d1h", measured from the snapshot's fetch time. */
+function formatCountdown(fromMs: number, toMs: number): string {
+  const diffMins = Math.floor(Math.max(0, toMs - fromMs) / 60_000);
+  if (diffMins <= 0) return "now";
+  if (diffMins < 60) return `${diffMins}m`;
+  const hours = Math.floor(diffMins / 60);
+  if (hours < 24) {
+    const mins = diffMins % 60;
+    return mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
+  }
+  const days = Math.floor(hours / 24);
+  const rem = hours % 24;
+  return rem > 0 ? `${days}d${rem}h` : `${days}d`;
+}
+
 function formatRenewalDate(date: Date): string {
   return date.toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
 }
@@ -396,10 +435,13 @@ export function parseRouterPlusUsage(
 
   if (passAttempts.length > 0) {
     const now = new Date(fetchedAt);
-    const monthStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+    const period = options.passPeriod;
+    // Spend must be measured over the same cycle the window reports, otherwise
+    // the percentage and the pace below describe different spans.
+    const periodStart = period?.startMs ?? Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
     const recentPassSpent = passAttempts.reduce((sum, attempt) => {
       const at = typeof attempt.at === "string" ? Date.parse(attempt.at) : Number.NaN;
-      if (!Number.isFinite(at) || at < monthStart) return sum;
+      if (!Number.isFinite(at) || at < periodStart) return sum;
       return sum + (finiteNumber(attempt.inference_cost_usd) ?? 0);
     }, 0);
     const inferred = inferPassPlan(env, observed);
@@ -408,11 +450,23 @@ export function parseRouterPlusUsage(
     const allowanceUsd = passPage?.allowanceUsd ?? inferred.allowanceUsd;
     const passSpent = passPage?.usedUsd ?? recentPassSpent;
     const ratePlan = (passPage ? passPlanByName(passPage.planName) : undefined) ?? inferred;
+    const periodMs = period ? period.endMs - period.startMs : 0;
     const windows: QuotaWindow[] = [
       {
         label: `Pass $${passSpent.toFixed(2)}`,
         usedPercent: clampPercent((passSpent / allowanceUsd) * 100),
         kind: "monthly",
+        // Without cycle timing the pass reads as "unknown pace", which quota
+        // policy ranks below any provider it can pace — for a prepaid pass that
+        // is the wrong default.
+        ...(period && periodMs > 0
+          ? {
+              windowMinutes: Math.round(periodMs / 60_000),
+              cycleMs: periodMs,
+              resetsAt: new Date(period.endMs).toISOString(),
+              resetsIn: formatCountdown(fetchedAt, period.endMs),
+            }
+          : {}),
       },
     ];
     if (headers?.remainingRpm !== undefined) {
@@ -484,6 +538,36 @@ async function requestText(
   }
 }
 
+/**
+ * Pass tier from GET /v1/key. The key carries the plan's rate limit (for
+ * example 300 rpm on Pass Max), which is the only tier signal available before
+ * a provider response header has been observed.
+ */
+export async function fetchRouterPlusKeyRpm(
+  options: RouterPlusUsageOptions = {},
+): Promise<number | undefined> {
+  const env = options.env ?? process.env;
+  const key = options.apiKey?.trim() || resolveRouterPlusKey(env, options.agentDir);
+  if (!key) return undefined;
+  const baseUrl = env.ROUTERPLUS_BASE_URL?.trim().replace(/\/+$/, "") || ROUTERPLUS_DEFAULT_BASE_URL;
+  const fetchImpl = options.fetchImpl ?? fetch;
+  try {
+    const { response, text } = await requestText(
+      fetchImpl,
+      `${baseUrl}/key`,
+      { headers: { accept: "application/json", authorization: `Bearer ${key}` } },
+      options.timeoutMs ?? 10_000,
+    );
+    if (!response.ok) return undefined;
+    const body = asObject(JSON.parse(text));
+    const data = asObject(body?.data) ?? body;
+    const limit = asObject(data?.rate_limit);
+    return finiteNumber(limit?.requests);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Compute the current pass usage from GET /v1/activity token totals. */
 export async function fetchRouterPlusActivityPassUsage(
   options: RouterPlusUsageOptions = {},
@@ -493,10 +577,10 @@ export async function fetchRouterPlusActivityPassUsage(
   if (!managementKey) return undefined;
   const config = resolveRouterPlusPassConfig(env);
   const nowMs = options.now?.() ?? Date.now();
-  const start = passPeriodStart(nowMs, config.renewalDay);
+  const period = passPeriodFor(nowMs, config.renewalDay);
   const end = new Date(nowMs);
   const baseUrl = env.ROUTERPLUS_BASE_URL?.trim().replace(/\/+$/, "") || ROUTERPLUS_DEFAULT_BASE_URL;
-  const url = `${baseUrl}/activity?group_by=day&from=${isoDate(start)}&to=${isoDate(end)}&model=${encodeURIComponent(ROUTERPLUS_PASS_MODEL)}`;
+  const url = `${baseUrl}/activity?group_by=day&from=${isoDate(new Date(period.startMs))}&to=${isoDate(end)}&model=${encodeURIComponent(ROUTERPLUS_PASS_MODEL)}`;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 10_000;
   try {
@@ -516,6 +600,10 @@ export async function fetchRouterPlusActivityPassUsage(
     let cachedTokens = 0;
     let outputTokens = 0;
     for (const row of rows) {
+      // Rows outside the cycle are older spend the pass already reset. A row
+      // without a date cannot be placed, so it counts rather than vanishing.
+      const date = typeof row.date === "string" ? Date.parse(`${row.date}T00:00:00Z`) : Number.NaN;
+      if (Number.isFinite(date) && date < period.startMs) continue;
       inputTokens += finiteNumber(row.input_tokens) ?? 0;
       cachedTokens += finiteNumber(row.cached_input_tokens) ?? 0;
       outputTokens += finiteNumber(row.output_tokens) ?? 0;
@@ -526,16 +614,24 @@ export async function fetchRouterPlusActivityPassUsage(
         cachedTokens * ROUTERPLUS_PASS_PRICES.cachedInput +
         outputTokens * ROUTERPLUS_PASS_PRICES.output) /
       1_000_000;
-    const inferred = inferPassPlan(env, { maxRpm: maxRemainingRpm, maxTpm: maxRemainingTpm });
+    // Live rate-limit headers carry the plan's rpm; before any response has been
+    // seen, the key's own limit does. With neither, the tier collapses to the
+    // smallest pass and the allowance reads an order of magnitude too small.
+    const keyRpm = maxRemainingRpm > 0 ? undefined : await fetchRouterPlusKeyRpm(options);
+    const inferred = inferPassPlan(env, {
+      maxRpm: maxRemainingRpm > 0 ? maxRemainingRpm : (keyRpm ?? 0),
+      maxTpm: maxRemainingTpm,
+    });
     const configuredPlan = config.planName ? passPlanByName(config.planName) : undefined;
     const planName = configuredPlan?.name ?? config.planName ?? inferred.name;
     const allowanceUsd = config.allowanceUsd ?? configuredPlan?.allowanceUsd ?? inferred.allowanceUsd;
-    const renewal = nextRenewalDate(nowMs, config.renewalDay);
+    const renewal = nextRenewalDate(nowMs, period.renewalDay) ?? new Date(period.endMs);
     return {
       planName,
       usedUsd,
       allowanceUsd,
-      ...(renewal ? { renews: formatRenewalDate(renewal) } : {}),
+      renews: formatRenewalDate(renewal),
+      period,
     };
   } catch {
     return undefined;
@@ -594,11 +690,13 @@ export async function fetchRouterPlusUsage(
       ? (await fetchRouterPlusActivityPassUsage({ ...options, env, fetchImpl })) ??
         (await fetchRouterPlusPassUsage({ ...options, env, fetchImpl }))
       : undefined;
+    const renewalDay = passPage?.period?.renewalDay ?? resolveRouterPlusPassConfig(env).renewalDay;
     return parseRouterPlusUsage(raw, fetchedAt, {
       env,
       observed: { maxRpm: maxRemainingRpm, maxTpm: maxRemainingTpm },
       headers: lastHeaders,
       passPage,
+      passPeriod: passPage?.period ?? passPeriodFor(fetchedAt, renewalDay),
     });
   } catch (error) {
     return { provider: ROUTERPLUS_PROVIDER, windows: [], error: safeError(error), fetchedAt };

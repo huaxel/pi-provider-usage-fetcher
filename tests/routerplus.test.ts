@@ -13,6 +13,8 @@ import {
   nextRenewalDate,
   parseRouterPlusPassPage,
   parseRouterPlusUsage,
+  fetchRouterPlusKeyRpm,
+  passPeriodFor,
   passPeriodStart,
   recordRouterPlusHeaders,
   resetRouterPlusUsageState,
@@ -252,4 +254,123 @@ test("fetchRouterPlusUsage reports missing and expired keys", async () => {
     fetchImpl: async () => new Response("", { status: 401 }),
   });
   assert.equal(expired.error, "auth-expired");
+});
+
+test("passPeriodFor spans the calendar cycle the console reports", () => {
+  const now = Date.parse("2027-01-02T12:00:00Z");
+  const period = passPeriodFor(now);
+  assert.equal(period.startMs, Date.parse("2027-01-01T00:00:00Z"));
+  assert.equal(period.endMs, Date.parse("2027-02-01T00:00:00Z"));
+  assert.equal(period.renewalDay, undefined);
+  const offset = passPeriodFor(now, 26);
+  assert.equal(offset.startMs, Date.parse("2026-12-26T00:00:00Z"));
+});
+
+test("passPeriodFor rolls over at the month boundary", () => {
+  const lastDay = passPeriodFor(Date.parse("2027-01-31T23:59:00Z"));
+  assert.equal(lastDay.startMs, Date.parse("2027-01-01T00:00:00Z"));
+  assert.equal(lastDay.endMs, Date.parse("2027-02-01T00:00:00Z"));
+  const newCycle = passPeriodFor(Date.parse("2027-02-01T00:01:00Z"));
+  assert.equal(newCycle.startMs, Date.parse("2027-02-01T00:00:00Z"));
+  assert.equal(newCycle.endMs, Date.parse("2027-03-01T00:00:00Z"));
+  // A February cycle is shorter than January, so the window length must follow it.
+  assert.equal((newCycle.endMs - newCycle.startMs) / 86_400_000, 28);
+});
+
+test("fetchRouterPlusActivityPassUsage sums only the current cycle", async () => {
+  const env = { ...ISOLATED_ENV, ROUTERPLUS_MANAGEMENT_KEY: "tm_mk_test" };
+  const now = Date.parse("2027-01-02T12:00:00Z");
+  const urls: string[] = [];
+  const pass = await fetchRouterPlusActivityPassUsage({
+    env,
+    now: () => now,
+    fetchImpl: async (input) => {
+      urls.push(String(input));
+      return Response.json({
+        data: [
+          { date: "2026-12-20", attempts: 3, input_tokens: 10_000_000, cached_input_tokens: 0, output_tokens: 0 },
+          { date: "2027-01-02", attempts: 7, input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 0 },
+        ],
+      });
+    },
+  });
+  assert.match(urls[0]!, /from=2027-01-01/);
+  assert.equal(pass?.period?.startMs, Date.parse("2027-01-01T00:00:00Z"));
+  assert.equal(pass?.renews, "February 1");
+  assert.ok(Math.abs((pass?.usedUsd ?? 0) - 0.3) < 1e-9);
+});
+
+test("fetchRouterPlusKeyRpm reads the tier the key carries", async () => {
+  const env = { ...ISOLATED_ENV, ROUTERPLUS_API_KEY: "rpa_test" };
+  const urls: string[] = [];
+  const rpm = await fetchRouterPlusKeyRpm({
+    env,
+    fetchImpl: async (input) => {
+      urls.push(String(input));
+      return Response.json({ data: { label: "DeepSeek Pass", rate_limit: { requests: 300, interval: "1m" } } });
+    },
+  });
+  assert.equal(rpm, 300);
+  assert.match(urls[0]!, /\/key$/);
+});
+
+test("fetchRouterPlusActivityPassUsage prices the tier from the key when no header exists", async () => {
+  resetRouterPlusUsageState();
+  const env = { ...ISOLATED_ENV, ROUTERPLUS_MANAGEMENT_KEY: "tm_mk_test", ROUTERPLUS_API_KEY: "rpa_test" };
+  const now = Date.parse("2027-01-02T12:00:00Z");
+  const base = ROUTERPLUS_DEFAULT_BASE_URL;
+  const pass = await fetchRouterPlusActivityPassUsage({
+    env,
+    now: () => now,
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url === base + "/key") return Response.json({ data: { rate_limit: { requests: 300 } } });
+      return Response.json({
+        data: [{ date: "2027-01-02", attempts: 1, input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 0 }],
+      });
+    },
+  });
+  assert.equal(pass?.planName, "Pass Max");
+  assert.equal(pass?.allowanceUsd, 1500);
+  assert.ok(Math.abs((pass?.usedUsd ?? 0) - 0.3) < 1e-9);
+});
+
+test("parseRouterPlusUsage times the pass window from the cycle", () => {
+  const period = passPeriodFor(Date.parse("2027-01-02T12:00:00Z"));
+  const snapshot = parseRouterPlusUsage(PASS_PAYLOAD, Date.parse("2027-01-02T12:00:00Z"), {
+    env: {},
+    passPeriod: period,
+  });
+  const window = snapshot.windows[0]!;
+  assert.equal(window.windowMinutes, 44_640);
+  assert.equal(window.resetsAt, "2027-02-01T00:00:00.000Z");
+  assert.equal(window.resetsIn, "29d12h");
+  assert.equal(window.label, "Pass $0.00");
+});
+
+test("fetchRouterPlusUsage emits a timed pass window on the calendar cycle", async () => {
+  resetRouterPlusUsageState();
+  const env = {
+    ...ISOLATED_ENV,
+    ROUTERPLUS_API_KEY: "rpa_test",
+    ROUTERPLUS_MANAGEMENT_KEY: "tm_mk_test",
+  };
+  const base = ROUTERPLUS_DEFAULT_BASE_URL;
+  const snapshot = await fetchRouterPlusUsage({
+    env,
+    now: () => NOW,
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url === base + "/usage") return Response.json(PASS_PAYLOAD);
+      if (url === base + "/key") return Response.json({ data: { rate_limit: { requests: 300 } } });
+      return Response.json({
+        data: [{ date: "2026-12-28", attempts: 4, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 }],
+      });
+    },
+  });
+  const window = snapshot.windows[0]!;
+  assert.equal(snapshot.error, undefined);
+  assert.equal(window.resetsAt, "2027-01-01T00:00:00.000Z");
+  assert.ok((window.windowMinutes ?? 0) > 44_000);
+  assert.match(snapshot.plan ?? "", /renews January 1/);
 });
